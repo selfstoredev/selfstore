@@ -321,9 +321,9 @@ asserting them:
   in the browser. There is nothing to host and nothing that sees the data.
 - **The user owns a real file.** See "Backup files" above. It is a documented
   ZIP, readable by anything that follows the spec.
-- **Encrypted the moment it leaves the device.** Cleartext at rest locally (so
-  you keep queries and DevTools), end-to-end encrypted as soon as it goes to a
-  file or the cloud. The cipher is AES-256-GCM over an Argon2id-derived key,
+- **Encrypted on the device and beyond it.** The local cache is sealed at rest
+  under a per-device key (see "Security model" below), and everything is
+  end-to-end encrypted as soon as it goes to a file or the cloud. The cipher is AES-256-GCM over an Argon2id-derived key,
   with parameters stored per file so old backups keep decrypting when defaults
   improve.
 - **Offline is the normal case.** The working copy is IndexedDB, and durable
