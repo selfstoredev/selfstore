@@ -11,6 +11,9 @@ export default defineConfig({
 		// passes) per slot; on a loaded machine that blows the 5s default and
 		// reads as a fake failure. CI runners are unaffected.
 		testTimeout: 60_000,
+		// A test that calls code and checks nothing passes forever. Waiting helpers
+		// that throw on timeout do not count: the test states what it waited for.
+		expect: { requireAssertions: true },
 		coverage: {
 			provider: 'v8',
 			reporter: ['text-summary', 'lcov'],
@@ -27,10 +30,10 @@ export default defineConfig({
 			// ever move UP: when coverage rises, raise them in the same commit.
 			// Never lower them to pass.
 			thresholds: {
-				statements: 87.0,
-				branches: 80.4,
-				functions: 84.0,
-				lines: 89.4
+				statements: 89.8,
+				branches: 83.7,
+				functions: 88.0,
+				lines: 92.2
 			}
 		}
 	}

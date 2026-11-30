@@ -112,7 +112,9 @@ describe('selfstore-share', () => {
 		const { engine } = fakeEngine();
 		const el = mount(engine);
 		el.labels = { 'share.title': 'Partage' };
-		await waitFor(() => el.shadowRoot!.querySelector('[part="title"]')?.textContent === 'Partage');
+		expect(
+			await waitFor(() => el.shadowRoot!.querySelector('[part="title"]')?.textContent === 'Partage')
+		).toBe(true);
 		el.remove();
 	});
 });
@@ -282,7 +284,9 @@ describe('selfstore-share: every knob optional, full panel by default', () => {
 		document.body.append(el);
 		el.options = { deadlineMs: 30 };
 		el.engine = engine;
-		await waitFor(() => qa(el, '[part="hint"]').some((n) => n.textContent?.includes('hiccup')));
+		expect(
+			await waitFor(() => qa(el, '[part="hint"]').some((n) => n.textContent?.includes('hiccup')))
+		).toBe(true);
 		el.remove();
 	});
 });

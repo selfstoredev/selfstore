@@ -100,7 +100,9 @@ describe('selfstore-join', () => {
 		const el = mount(fakeEngine('no-invite'));
 		el.labels = { 'join.noInvite': 'Invitation deja utilisee.' };
 		(await waitFor(() => q(el, '[data-action="accept"]'))).click();
-		await waitFor(() => q(el, '[part="title"]')?.textContent === 'Invitation deja utilisee.');
+		expect(
+			await waitFor(() => q(el, '[part="title"]')?.textContent === 'Invitation deja utilisee.')
+		).toBe(true);
 		el.remove();
 	});
 
@@ -131,7 +133,7 @@ describe('selfstore-join', () => {
 		const el = mount(engine);
 		el.options = { deadlineMs: 30 };
 		(await waitFor(() => q(el, '[data-action="accept"]'))).click();
-		await waitFor(() => q(el, '[part~="status-error"]'));
+		expect(await waitFor(() => q(el, '[part~="status-error"]'))).not.toBeNull();
 		el.remove();
 	});
 
