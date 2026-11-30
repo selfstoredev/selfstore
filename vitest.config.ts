@@ -16,7 +16,7 @@ export default defineConfig({
 		expect: { requireAssertions: true },
 		coverage: {
 			provider: 'v8',
-			reporter: ['text-summary', 'lcov'],
+			reporter: ['text-summary', 'lcov', 'json-summary'],
 			reportsDirectory: './coverage',
 			include: ['src/**/*.ts'],
 			// `*.testkit.ts` is a helper a suite imports, in the same category as
@@ -28,7 +28,8 @@ export default defineConfig({
 			exclude: ['**/*.test.ts', '**/*.testkit.ts', '**/*.d.ts'],
 			// Ratchet floors, set just under the measured baseline. They only
 			// ever move UP: when coverage rises, raise them in the same commit.
-			// Never lower them to pass.
+			// Never lower them to pass. `npm run floors` refuses a floor that trails
+			// its measure by more than half a point.
 			thresholds: {
 				statements: 89.8,
 				branches: 83.7,
