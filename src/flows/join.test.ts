@@ -183,7 +183,7 @@ describe('joinFlow: switching accounts', () => {
 		flow.switchAccount();
 		await until(flow, (x) => x.step === 'ready');
 		flow.accept();
-		await until(flow, (x) => x.step === 'joined');
+		expect((await until(flow, (x) => x.step === 'joined')).step).toBe('joined');
 	});
 
 	it('without an account switcher the affordance is simply absent', async () => {
