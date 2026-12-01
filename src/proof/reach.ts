@@ -27,3 +27,24 @@ export async function reach(
 	}
 	return response;
 }
+
+/** Read the body of an answer: a connection that drops after the headers is
+ *  NOTARY_UNAVAILABLE, worth a retry, never a refusal or a bare error. */
+async function readBody<T>(read: () => Promise<T>, who: string): Promise<T> {
+	try {
+		return await read();
+	} catch (e) {
+		throw new SelfstoreError(
+			'NOTARY_UNAVAILABLE',
+			`${who} broke off its answer: ${(e as Error).message}`
+		);
+	}
+}
+
+/** The body of an answer as text. */
+export const textOf = (response: Response, who: string): Promise<string> =>
+	readBody(() => response.text(), who);
+
+/** The body of an answer as bytes. */
+export const bytesOf = async (response: Response, who: string): Promise<Uint8Array> =>
+	new Uint8Array(await readBody(() => response.arrayBuffer(), who));

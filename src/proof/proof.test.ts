@@ -270,6 +270,30 @@ describe('completePending', () => {
 		expect(s.get(PROOFS, 'f1')).toMatchObject({ complete: true, evidence: { anchor: 'abc' } });
 	});
 
+	it('does not write a late completion over the proof of a newer version of the file', async () => {
+		const s = await store();
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const slow = memoryNotary();
+		const notary = memoryNotary({
+			complete: async (r) => {
+				await gate;
+				return slow.complete(r);
+			}
+		});
+		await prove(bytes('old'), { notary, store: s, file: 'f1' });
+		const round = completePending({ store: s, notaries: [notary] });
+		const newer = await prove(bytes('new'), { notary: slow, store: s, file: 'f1' });
+		release();
+		expect((await round).completed).toEqual([]);
+		expect(s.get(PROOFS, 'f1')).toMatchObject({ hash: newer.hash, complete: false });
+		const old = proofsIn(s)[0];
+		await completeProof({ ...old, hash: HELLO_HASH }, { notary: slow, store: s });
+		expect(s.get(PROOFS, 'f1')).toMatchObject({ hash: newer.hash });
+	});
+
 	it('leaves a proof the notary cannot finish yet as it was', async () => {
 		const s = await store();
 		const notary = memoryNotary({ complete: (r) => Promise.resolve(r) });

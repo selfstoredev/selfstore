@@ -104,6 +104,19 @@ async function shelve(proof: Proof, store: ProofShelf | undefined): Promise<void
 }
 
 /**
+ * Is `proof` still the one its shelf holds under its id? A completion that
+ * answers late must not write over the proof of a newer version of the same
+ * file. A shelf that cannot be read is trusted, as before.
+ */
+function stillShelved(proof: Proof, store: ProofShelf | undefined): boolean {
+	const library = store as Partial<ProofLibrary> | undefined;
+	if (typeof library?.all !== 'function') return true;
+	const id = proof.file ?? proof.hash;
+	const held = library.all(PROOFS).find((record) => record.id === id);
+	return held === undefined || held.hash === proof.hash;
+}
+
+/**
  * Hash `blob` on the device, deposit the digest with `options.notary`, and
  * return the proof - kept in `options.store` too when one is given. Only the
  * digest and the label leave the device.
@@ -150,7 +163,7 @@ export async function completeProof(
 		size: proof.size,
 		...(proof.file === undefined ? {} : { file: proof.file })
 	};
-	await shelve(completed, options.store);
+	if (stillShelved(proof, options.store)) await shelve(completed, options.store);
 	return completed;
 }
 
@@ -246,7 +259,10 @@ export async function completePending(options: {
 		}
 		try {
 			const answer = await completeProof(proof, { notary });
-			if (answer.complete) {
+			if (answer.complete && !stillShelved(proof, options.store)) {
+				// A newer version of the file was proved meanwhile: its proof stays.
+				continue;
+			} else if (answer.complete) {
 				await shelve(answer, options.store);
 				completed.push(answer);
 			} else {
