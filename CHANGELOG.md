@@ -16,6 +16,7 @@ version number is not asking you to trust.
 
 ### Fixed
 
+- **`<selfstore-share>` says "Copied" only once the browser took the link.** The label and the `selfstore-link-copied` event came before `navigator.clipboard.writeText` answered, so a refused or absent clipboard still told the user it worked. Both now wait for the write, and a refusal leaves the button as it was.
 - **A backup whose manifest names no known generation is refused.** A `selfstore.json` of `{}`, or one with a `version` this release does not know, read as a valid backup, possibly empty, and `importBackup` could replace sound data with it. It now throws `BAD_FORMAT` before anything is applied. Every released version writes `version: 1`, so no backup any of them wrote stops reading.
 - **A completion that answers late no longer overwrites the proof of a newer version of the same file.** `completeProof` and `completePending` wrote the finished proof under its file id without checking that the shelf still held it; a `prove()` on new bytes in between lost its receipt. On a shelf that can be read, the late completion is now dropped and the newer proof kept.
 - **An answer that breaks off after its headers is `NOTARY_UNAVAILABLE`.** Only a failed `fetch` was mapped; a body cut off mid-way made a journal deposit a definitive refusal and threw a bare error out of `completePending()`. Reading the body is now covered too, so the proof stays pending and the other notaries are still asked.
