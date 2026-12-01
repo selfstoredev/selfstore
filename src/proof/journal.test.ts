@@ -153,6 +153,23 @@ describe('digestJournalNotary deposit', () => {
 	});
 });
 
+/** A 200 whose body breaks off after the headers. */
+const brokenOff = (): Response =>
+	new Response(
+		new ReadableStream({
+			pull(controller) {
+				controller.error(new TypeError('terminated'));
+			}
+		})
+	);
+
+describe('a body that breaks off', () => {
+	it('is a journal to retry, not a refusal', async () => {
+		const fetch = journal({ deposit: brokenOff });
+		await expect(deposited(fetch)).rejects.toMatchObject({ code: 'NOTARY_UNAVAILABLE' });
+	});
+});
+
 describe('digestJournalNotary complete', () => {
 	async function completed(serve: Journal): Promise<Receipt> {
 		const fetch = journal(serve);

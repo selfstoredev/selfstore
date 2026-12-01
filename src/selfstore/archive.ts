@@ -131,6 +131,9 @@ function checkedManifest(raw: unknown): {
 		throw new SelfstoreError('BAD_FORMAT', `Malformed manifest: ${why}.`);
 	};
 	if (!isObject(raw)) return bad('not an object');
+	// Every released version writes `version: 1`: `{}` or an unknown generation
+	// would otherwise restore as an empty backup and replace sound data.
+	if (raw.version !== ARCHIVE_VERSION) bad(`unknown generation ${JSON.stringify(raw.version)}`);
 	const { collections, files } = raw;
 	if (collections !== undefined) {
 		if (!isObject(collections)) bad('collections is not an object');

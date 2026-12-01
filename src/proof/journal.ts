@@ -17,7 +17,7 @@
 import { toBase64 } from '../selfstore/base64';
 import { SelfstoreError } from '../selfstore/errors';
 import type { Notary, Receipt } from './proof';
-import { reach } from './reach';
+import { bytesOf as bodyBytes, reach, textOf } from './reach';
 
 export interface JournalOptions {
 	/** The journal's base URL, e.g. 'https://journal.example'. */
@@ -130,6 +130,15 @@ function rankOf(deposits: string, id: string, hash: string): number {
  * folded after the deposit is anchored: the file lists every deposit of every
  * user and grows without end, the tour list stays small.
  */
+/** Parsed JSON, or null for an answer that is not JSON (a refusal, read by `readDeposit`). */
+function jsonOrNull(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return null;
+	}
+}
+
 export function digestJournalNotary(options: JournalOptions): Notary {
 	const name = options.name ?? 'digest-journal';
 	const base = options.url.replace(/\/+$/, '');
@@ -137,8 +146,9 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 	const send = options.fetch ?? globalThis.fetch;
 	const get = (path: string): Promise<Response> =>
 		reach(send, `${base}${path}`, undefined, 'the journal');
+	const WHO = 'the journal';
 	const bytesOf = async (path: string): Promise<string> =>
-		toBase64(new Uint8Array(await (await get(path)).arrayBuffer()));
+		toBase64(await bodyBytes(await get(path), WHO));
 	// The deposits file, read once per state of the tour list: a line covered by
 	// a known tour was already in the copy read after that tour was listed, so a
 	// round that completes many receipts reads the file once, not once each.
@@ -147,7 +157,7 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 		const last = tours.at(-1);
 		const key = last === undefined ? '' : `${last.id}:${last.depots}`;
 		if (deposits?.key !== key) {
-			deposits = { key, text: await (await get('/empreintes/depots.jsonl')).text() };
+			deposits = { key, text: await textOf(await get('/empreintes/depots.jsonl'), WHO) };
 		}
 		return deposits.text;
 	};
@@ -169,7 +179,7 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 				},
 				'the journal'
 			);
-			const deposit = readDeposit(await response.json().catch(() => null));
+			const deposit = readDeposit(jsonOrNull(await textOf(response, WHO)));
 			return {
 				notary: name,
 				hash: deposit.recu.sha256,
@@ -187,7 +197,9 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 		async complete(receipt: Receipt): Promise<Receipt> {
 			const id = receipt.evidence.id;
 			if (id === undefined) throw refused('the receipt carries no journal id');
-			const { tours } = (await (await get('/tours.json')).json()) as { tours: Tour[] };
+			const { tours } = JSON.parse(await textOf(await get('/tours.json'), WHO)) as {
+				tours: Tour[];
+			};
 			if (!worthReading(tours, receipt.depositedAt)) return receipt;
 			const rank = rankOf(await depositsFile(tours), id, receipt.hash);
 			if (rank === 0) return receipt;

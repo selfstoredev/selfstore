@@ -141,3 +141,26 @@ describe('archive', () => {
 		expect(MAX_ENTRY_BYTES).toBeGreaterThan(0);
 	});
 });
+
+describe('the manifest generation', () => {
+	const withManifest = (manifest: unknown): Record<string, Uint8Array> => ({
+		'selfstore.json': new TextEncoder().encode(JSON.stringify(manifest))
+	});
+
+	it('refuses an empty manifest or an unknown generation rather than restore nothing', () => {
+		for (const manifest of [{}, { version: 2, collections: {} }, { collections: { a: [] } }]) {
+			expect(() => entriesToSnapshot(withManifest(manifest))).toThrow(
+				expect.objectContaining({ code: 'BAD_FORMAT' }) as Error
+			);
+		}
+	});
+
+	it('reads the generation every released version writes', () => {
+		expect(
+			entriesToSnapshot(withManifest({ version: 1, collections: { a: [{ id: '1' }] } }))
+		).toEqual({
+			collections: { a: [{ id: '1' }] },
+			files: []
+		});
+	});
+});

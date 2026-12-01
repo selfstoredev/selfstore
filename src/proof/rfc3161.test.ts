@@ -169,6 +169,23 @@ describe('rfc3161Notary', () => {
 		await expect(notary.deposit(HELLO_HASH)).rejects.toMatchObject({ code: 'NOTARY_REFUSED' });
 	});
 
+	it('takes an answer that breaks off for an unreachable authority', async () => {
+		const notary = rfc3161Notary({
+			url: 'u',
+			fetch: authority(
+				() =>
+					new Response(
+						new ReadableStream({
+							pull(controller) {
+								controller.error(new TypeError('terminated'));
+							}
+						})
+					)
+			)
+		});
+		await expect(notary.deposit(HELLO_HASH)).rejects.toMatchObject({ code: 'NOTARY_UNAVAILABLE' });
+	});
+
 	it('tells an unreachable authority from one that refuses', async () => {
 		const down = rfc3161Notary({
 			url: 'u',

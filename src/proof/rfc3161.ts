@@ -8,7 +8,7 @@ import { hex } from '../selfstore/digest';
 import { SelfstoreError } from '../selfstore/errors';
 import { childrenOf, contentOf, DerError, expectTag, readNode, tlv, type DerNode } from './der';
 import type { Notary, Receipt } from './proof';
-import { reach } from './reach';
+import { bytesOf, reach } from './reach';
 
 const SEQUENCE = 0x30;
 const INTEGER = 0x02;
@@ -146,7 +146,7 @@ async function post(options: Rfc3161Options, body: Uint8Array): Promise<Uint8Arr
 		},
 		'the authority'
 	);
-	return new Uint8Array(await response.arrayBuffer());
+	return bytesOf(response, 'the authority');
 }
 
 /**
