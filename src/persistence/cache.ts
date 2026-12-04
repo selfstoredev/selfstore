@@ -291,11 +291,22 @@ export function indexedDbCache(name: string, opts?: { lock?: boolean }): LocalCa
 		}
 	};
 
-	// The Blob this session last loaded or wrote under each id. The store keeps
-	// one Blob per body, so another Blob under a known id is another body.
-	const written = new Map<string, Blob>();
-	const changed = (f: CachedFile, have: Set<string>): boolean =>
-		!have.has(f.id) || (written.has(f.id) && written.get(f.id) !== f.blob);
+	// What this session last loaded or wrote under each id: the Blob, and the
+	// name and type sealed beside it. The store keeps one Blob per body, so the
+	// same bytes renamed or retyped arrive as the same Blob: compared on the Blob
+	// alone, the new name reached the remote copy while an offline restart
+	// reloaded the old one.
+	const written = new Map<string, Pick<CachedFile, 'blob' | 'name' | 'mime'>>();
+	const remember = (f: CachedFile): void => {
+		written.set(f.id, { blob: f.blob, name: f.name, mime: f.mime });
+	};
+	const changed = (f: CachedFile, have: Set<string>): boolean => {
+		if (!have.has(f.id)) return true;
+		const last = written.get(f.id);
+		return (
+			last !== undefined && (last.blob !== f.blob || last.name !== f.name || last.mime !== f.mime)
+		);
+	};
 
 	const base: LocalCache = {
 		kv,
@@ -321,7 +332,7 @@ export function indexedDbCache(name: string, opts?: { lock?: boolean }): LocalCa
 					const v = (await d.get('files', fileKey)) as EncFile | undefined;
 					if (!v) continue;
 					const file = { id: String(fileKey), ...(await decodeFile(v)) };
-					written.set(file.id, file.blob);
+					remember(file);
 					files.push(file);
 				}
 				return { collections, files };
@@ -354,7 +365,7 @@ export function indexedDbCache(name: string, opts?: { lock?: boolean }): LocalCa
 				for (const id of have) if (!want.has(id)) tx.store.delete(id);
 				await tx.done;
 				written.clear();
-				for (const f of files) written.set(f.id, f.blob);
+				for (const f of files) remember(f);
 			});
 		},
 
