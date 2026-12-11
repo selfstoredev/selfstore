@@ -9,19 +9,29 @@ function createMockAuth(behavior: {
 	tokenThrows: boolean;
 	reconnectResult: boolean;
 	secondToken: string;
-}): DriveAuth {
-	let tokenCalls = 0;
+}): DriveAuth & { reconnect: ReturnType<typeof vi.fn> } {
+	let reconnected = false;
 	return {
 		async token() {
-			tokenCalls++;
-			if (tokenCalls === 1 && behavior.tokenThrows) throw new Error('expired');
+			// The fresh token exists only once the session was reconnected, so a
+			// path that skips reconnect() cannot reach it.
+			if (behavior.tokenThrows && !reconnected) throw new Error('expired');
 			return behavior.secondToken;
 		},
-		async reconnect() {
+		reconnect: vi.fn(async () => {
+			reconnected = behavior.reconnectResult;
 			return behavior.reconnectResult;
-		},
+		}),
 		async forget() {}
 	};
+}
+
+/** Every request made so far carried the reconnected session's token. */
+function expectEveryCallAuthorized(token: string): void {
+	expect(mockFetch).toHaveBeenCalled();
+	for (const [, init] of mockFetch.mock.calls as [string, RequestInit][]) {
+		expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
+	}
 }
 
 function createMockKV(): KV {
@@ -53,6 +63,8 @@ describe('findOrCreateOwnFile catch block (lines 324-325)', () => {
 		const result = await findOrCreateOwnFile(opts);
 
 		expect(result).toBeNull();
+		expect(auth.reconnect).toHaveBeenCalledOnce();
+		expect(mockFetch).not.toHaveBeenCalled();
 	});
 
 	it('returns existing file when token throws, reconnect true, file exists', async () => {
@@ -63,6 +75,8 @@ describe('findOrCreateOwnFile catch block (lines 324-325)', () => {
 		const result = await findOrCreateOwnFile(opts);
 
 		expect(result).toEqual({ fileId: 'existing', created: false });
+		expect(auth.reconnect).toHaveBeenCalledOnce();
+		expectEveryCallAuthorized('t2');
 	});
 
 	it('returns created file when token throws, reconnect true, no existing file', async () => {
@@ -77,5 +91,11 @@ describe('findOrCreateOwnFile catch block (lines 324-325)', () => {
 		const result = await findOrCreateOwnFile(opts);
 
 		expect(result).toEqual({ fileId: 'created', created: true });
+		expect(auth.reconnect).toHaveBeenCalledOnce();
+		expectEveryCallAuthorized('t2');
+		const [url, init] = mockFetch.mock.calls[1] as [string, RequestInit];
+		expect(url).toContain('uploadType=multipart');
+		expect(init.method).toBe('POST');
+		expect(String(init.body)).toContain('"name":"backup.json"');
 	});
 });
