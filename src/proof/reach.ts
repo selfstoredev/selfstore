@@ -4,16 +4,24 @@
 
 import { SelfstoreError } from '../selfstore/errors';
 
-/** Fetch `url`, throwing NOTARY_UNAVAILABLE or NOTARY_REFUSED instead of returning a failure. */
+/** How long a notary has to answer, body included, when the caller gives no signal. */
+export const NOTARY_TIMEOUT_MS = 30_000;
+
+/**
+ * Fetch `url`, throwing NOTARY_UNAVAILABLE or NOTARY_REFUSED instead of returning a failure.
+ * Without a signal of the caller's, the call is bounded: proofs complete one after the
+ * other, and a notary that never answers held every one queued behind it.
+ */
 export async function reach(
 	send: typeof fetch,
 	url: string,
 	init: RequestInit | undefined,
-	who: string
+	who: string,
+	timeoutMs = NOTARY_TIMEOUT_MS
 ): Promise<Response> {
 	let response: Response;
 	try {
-		response = await send(url, init);
+		response = await send(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) });
 	} catch (e) {
 		throw new SelfstoreError(
 			'NOTARY_UNAVAILABLE',
