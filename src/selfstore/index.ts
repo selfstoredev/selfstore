@@ -20,8 +20,7 @@ export type {
 	RecipientStanza,
 	EncodeOptions,
 	PasswordSlot,
-	ExternalSlot,
-	KeySlot
+	ExternalSlot
 } from './types';
 export { RESERVED_COLLECTION_PREFIX } from './types';
 export {
@@ -47,7 +46,7 @@ export {
 	type EncryptedBackupBuilder,
 	type RestoreBuilder
 } from './fluent';
-export { verifyBackup, countsOf, type ExpectedContents } from './verify';
+export { verifyBackup } from './verify';
 
 /** Serialize a snapshot to a portable backup blob (compressed; encrypted if a password is given). */
 export async function exportSnapshot(snapshot: Snapshot, opts: EncodeOptions): Promise<Blob> {
