@@ -101,6 +101,9 @@ function worthReading(tours: readonly Tour[], depositedAt: string): boolean {
 	return tours.some((t) => t.depots > 0 && t.ots === 'bitcoin' && mayCover(t, depositedAt));
 }
 
+/** How long a copy of the deposits file shorter than the last tour is trusted. */
+const STALE_COPY_MS = 60_000;
+
 /** Number of deposit lines in a copy of the deposits file. */
 function lineCount(deposits: string): number {
 	return deposits.split('\n').filter(Boolean).length;
@@ -157,17 +160,22 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 	// The deposits file, read once per state of the tour list: a line covered by
 	// a known tour was already in the copy read after that tour was listed, so a
 	// round that completes many receipts reads the file once, not once each.
-	// Only a copy that holds every line the last tour covers is kept: a CDN can
-	// serve the new tour list before the file it folded, and keeping that stale
-	// copy held every receipt it missed pending until the next tour.
-	let deposits: { key: string; text: string } | undefined;
+	// A copy that misses lines the last tour covers is stale: a CDN can serve the
+	// new tour list before the file it folded. Kept for good, it held every
+	// receipt it missed pending until the next tour; so it is only kept for
+	// STALE_COPY_MS, which still reads the file once per round, and it never
+	// replaces a complete copy that a concurrent read already brought.
+	let deposits: { key: string; text: string; complete: boolean; at: number } | undefined;
 	const depositsFile = async (tours: readonly Tour[]): Promise<string> => {
 		const last = tours.at(-1);
 		const key = last === undefined ? '' : `${last.id}:${last.depots}`;
-		if (deposits?.key === key) return deposits.text;
+		const held = deposits?.key === key ? deposits : undefined;
+		if (held && (held.complete || Date.now() - held.at < STALE_COPY_MS)) return held.text;
 		const text = await textOf(await get('/empreintes/depots.jsonl'), WHO);
-		deposits = lineCount(text) >= (last?.depots ?? 0) ? { key, text } : undefined;
-		return text;
+		const complete = lineCount(text) >= (last?.depots ?? 0);
+		if (deposits?.key !== key || !deposits.complete)
+			deposits = { key, text, complete, at: Date.now() };
+		return deposits.text;
 	};
 
 	return {

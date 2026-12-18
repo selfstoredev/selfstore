@@ -4,7 +4,7 @@
  * receipt completes once a tour covering its line is anchored in Bitcoin.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fromBase64 } from '../selfstore/base64';
 import { digestJournalNotary } from './journal';
 import { completeProof, prove, type Proof, type Receipt } from './proof';
@@ -280,15 +280,45 @@ describe('digestJournalNotary complete', () => {
 		expect(reads(fetch)).toBe(2);
 	});
 
-	it('reads the deposits file again while its copy misses lines the last tour covers', async () => {
-		const fetch = journal({ deposits: deposits(OTHER_LINE), tours: [tour('t1', 2)] });
-		const notary = digestJournalNotary({ url: URL_BASE, fetch });
-		const receipt = await deposited(fetch);
-		expect((await completeProof(receipt, { notary })).complete).toBe(false);
+	it('reads a copy that misses covered lines again a minute later, once per round', async () => {
+		vi.useFakeTimers({ now: Date.parse('2026-12-18T09:00:00Z') });
+		try {
+			const fetch = journal({ deposits: deposits(OTHER_LINE), tours: [tour('t1', 2)] });
+			const notary = digestJournalNotary({ url: URL_BASE, fetch });
+			const first = await deposited(fetch);
+			const second = await deposited(fetch);
+			expect((await completeProof(first, { notary })).complete).toBe(false);
+			expect((await completeProof(second, { notary })).complete).toBe(false);
+			expect(reads(fetch)).toBe(1);
 
-		fetch.serve.deposits = deposits(OTHER_LINE, LINE);
+			fetch.serve.deposits = deposits(OTHER_LINE, LINE);
+			vi.advanceTimersByTime(61_000);
+			expect((await completeProof(first, { notary })).complete).toBe(true);
+			expect(reads(fetch)).toBe(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('never lets a short copy that answers late replace a complete one', async () => {
+		const base = journal({ deposits: deposits(OTHER_LINE, LINE), tours: [tour('t1', 2)] });
+		let calls = 0;
+		const fetch = ((url: string | URL | Request, init?: RequestInit) => {
+			if (!String(url).endsWith('/empreintes/depots.jsonl') || ++calls > 1) return base(url, init);
+			return new Promise<Response>((resolve) => {
+				setTimeout(() => resolve(new Response(deposits(OTHER_LINE))), 20);
+			});
+		}) as typeof globalThis.fetch;
+		const notary = digestJournalNotary({ url: URL_BASE, fetch });
+		const receipt = await deposited(base);
+		const [late, onTime] = await Promise.all([
+			completeProof(receipt, { notary }),
+			completeProof(receipt, { notary })
+		]);
+		expect(onTime.complete).toBe(true);
+		expect(late.complete).toBe(true);
 		expect((await completeProof(receipt, { notary })).complete).toBe(true);
-		expect(reads(fetch)).toBe(2);
+		expect(calls).toBe(2);
 	});
 
 	it('refuses a receipt with no journal id', async () => {
