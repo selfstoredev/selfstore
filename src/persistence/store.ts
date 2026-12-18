@@ -568,6 +568,11 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	// unchanged backup or flash "saving". Set only after a push truly succeeds, so
 	// a deferred/failed push always retries.
 	let lastSavedContentHash: string | null = null;
+	// The local cache holds content the remote fingerprint does not describe: an
+	// edit saved locally whose push has not landed. Undoing that edit hashes like
+	// the remote again, and the save must still rewrite the cache, or the next
+	// boot reads the undone edit back from it.
+	let cacheAhead = false;
 	let pass: string | null = null;
 	// Transiently held only across an unlockWithExternal converge (a user-gesture
 	// passkey unlock): while set, a decode that hits an external slot resolves its
@@ -1625,7 +1630,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		// an edit not yet pushed to the remote - hashes differently and still
 		// saves, so this only ever drops redundant work, never a real change.
 		const digest = await contentDigest(await gather());
-		if (digest === lastSavedContentHash) {
+		if (digest === lastSavedContentHash && !cacheAhead) {
 			if (editSeq === seq) pendingEdit = false;
 			return;
 		}
@@ -1633,6 +1638,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		notify();
 		try {
 			await persistLocal();
+			cacheAhead = digest !== lastSavedContentHash;
 			// The content just changed, so any copy written earlier no longer
 			// carries it. Only meaningful once a copy exists: with none, there is
 			// nothing to be stale.
@@ -1646,6 +1652,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				// content so a passive re-save does not re-arm the download for nothing.
 				lastSavedContentHash = digest;
 				kvSetSafe(KEY.savedHash, digest, 'savedHash');
+				cacheAhead = false;
 				pendingDownload = true;
 				return;
 			}
@@ -1653,6 +1660,9 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			// only on a real push (a deferred/failed/permanent-gone push leaves it
 			// untouched, so the next save retries), and skips a byte-identical upload.
 			await pushDurable();
+			// Compared against what the push recorded: only this save's own content is
+			// known to be in the cache, so only it may clear the flag.
+			cacheAhead = digest !== lastSavedContentHash;
 			// The published copies follow every local edit (best-effort, per-mirror
 			// errors only - see publishMirrors).
 			await publishMirrors();
