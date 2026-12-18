@@ -14,6 +14,10 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The deposits file copy a journal notary keeps counts only the deposits it can read.** An empty line closed by two newlines counted as a deposit, so a short copy passed for a complete one and a receipt stayed pending; a copy with a garbled line could not be replaced by a readable one of the same length; and a failed read started the one-minute wait anyway, so a journal that stopped answering hid behind the short copy it served last. Empty lines no longer count, a garbled copy is read again and gives way to a readable one, and the wait starts only after a read that succeeded.
+
 ## [1.8.41] - 2026-12-18
 
 ### Fixed
