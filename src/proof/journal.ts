@@ -104,14 +104,20 @@ function worthReading(tours: readonly Tour[], depositedAt: string): boolean {
 /** How long a copy of the deposits file shorter than the last tour is trusted. */
 const STALE_COPY_MS = 60_000;
 
-/** Number of deposit lines in a copy of the deposits file. */
+/**
+ * Complete deposit lines in a copy of the deposits file: those its newline
+ * closes. A last line cut short by the transfer is not one, so a copy that
+ * stops in the middle of a deposit counts as missing it.
+ */
 function lineCount(deposits: string): number {
-	return deposits.split('\n').filter(Boolean).length;
+	return deposits.split('\n').length - 1;
 }
 
 /** 1-based rank of the deposit line whose receipt id is `id`, or 0. */
 function rankOf(deposits: string, id: string, hash: string): number {
-	const lines = deposits.split('\n').filter(Boolean);
+	// Only the lines a newline closes: a last line cut short by the transfer is
+	// a deposit still to come, not an unreadable file.
+	const lines = deposits.split('\n').slice(0, -1).filter(Boolean);
 	for (const [index, text] of lines.entries()) {
 		const line = parseLine(text);
 		if (line.recu !== id) continue;
@@ -160,22 +166,27 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 	// The deposits file, read once per state of the tour list: a line covered by
 	// a known tour was already in the copy read after that tour was listed, so a
 	// round that completes many receipts reads the file once, not once each.
-	// A copy that misses lines the last tour covers is stale: a CDN can serve the
-	// new tour list before the file it folded. Kept for good, it held every
-	// receipt it missed pending until the next tour; so it is only kept for
-	// STALE_COPY_MS, which still reads the file once per round, and it never
-	// replaces a complete copy that a concurrent read already brought.
-	let deposits: { key: string; text: string; complete: boolean; at: number } | undefined;
+	// The best copy of the deposits file read so far. The file only grows, so a
+	// copy with more complete lines is a newer one: a copy never gives way to a
+	// shorter one, whatever tour it was read for or the order the answers came
+	// back in. A copy that holds every line the last tour covers is used as it
+	// is; a shorter one (a CDN can serve the new tour list before the file it
+	// folded) is read again at most once per STALE_COPY_MS, or as soon as a
+	// newer tour covers more lines, so a round of `completePending()` still
+	// downloads the file once.
+	let best: { text: string; lines: number } | undefined;
+	let lastRead = Number.NEGATIVE_INFINITY;
+	let lastNeeded = 0;
 	const depositsFile = async (tours: readonly Tour[]): Promise<string> => {
-		const last = tours.at(-1);
-		const key = last === undefined ? '' : `${last.id}:${last.depots}`;
-		const held = deposits?.key === key ? deposits : undefined;
-		if (held && (held.complete || Date.now() - held.at < STALE_COPY_MS)) return held.text;
+		const needed = tours.at(-1)?.depots ?? 0;
+		const recent = needed <= lastNeeded && Date.now() - lastRead < STALE_COPY_MS;
+		if (best && (best.lines >= needed || recent)) return best.text;
+		lastRead = Date.now();
+		lastNeeded = needed;
 		const text = await textOf(await get('/empreintes/depots.jsonl'), WHO);
-		const complete = lineCount(text) >= (last?.depots ?? 0);
-		if (deposits?.key !== key || !deposits.complete)
-			deposits = { key, text, complete, at: Date.now() };
-		return deposits.text;
+		const lines = lineCount(text);
+		if (!best || lines > best.lines) best = { text, lines };
+		return best.text;
 	};
 
 	return {
