@@ -14,6 +14,8 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+## [1.8.41] - 2026-12-18
+
 ### Fixed
 
 - **An edit undone while the destination is unreachable no longer comes back at the next start.** The save skipped any content that hashed like the last push; an offline edit sat in the local cache alone, so undoing it before the push landed matched the remote again and the cache was never rewritten. The cache now carries a flag while it holds content the remote does not, and such a save rewrites it.
