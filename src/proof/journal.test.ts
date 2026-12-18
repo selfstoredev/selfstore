@@ -321,13 +321,11 @@ describe('digestJournalNotary complete', () => {
 		expect(calls).toBe(2);
 	});
 
-	it('counts a deposit cut short by the transfer as missing, and reads the file again', async () => {
+	/** A receipt left pending by `served`, then completed a minute later by the full file. */
+	async function pendingThenCompleted(served: string): Promise<void> {
 		vi.useFakeTimers({ now: Date.parse('2026-12-18T12:00:00Z') });
 		try {
-			const fetch = journal({
-				deposits: `${OTHER_LINE}\n${LINE.slice(0, 20)}`,
-				tours: [tour('t1', 2)]
-			});
+			const fetch = journal({ deposits: served, tours: [tour('t1', 2)] });
 			const notary = digestJournalNotary({ url: URL_BASE, fetch });
 			const receipt = await deposited(fetch);
 			expect((await completeProof(receipt, { notary })).complete).toBe(false);
@@ -337,6 +335,10 @@ describe('digestJournalNotary complete', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	}
+
+	it('counts a deposit cut short by the transfer as missing, and reads the file again', async () => {
+		await pendingThenCompleted(`${OTHER_LINE}\n${LINE.slice(0, 20)}`);
 	});
 
 	it('never lets a late copy read for an older tour replace a longer one', async () => {
@@ -360,18 +362,7 @@ describe('digestJournalNotary complete', () => {
 
 	// Codex review of PR 307 (2026-12-18), findings 1 to 3.
 	it('does not count an empty line as a deposit', async () => {
-		vi.useFakeTimers({ now: Date.parse('2026-12-18T13:00:00Z') });
-		try {
-			const fetch = journal({ deposits: `${OTHER_LINE}\n\n`, tours: [tour('t1', 2)] });
-			const notary = digestJournalNotary({ url: URL_BASE, fetch });
-			const receipt = await deposited(fetch);
-			expect((await completeProof(receipt, { notary })).complete).toBe(false);
-			fetch.serve.deposits = deposits(OTHER_LINE, LINE);
-			vi.advanceTimersByTime(61_000);
-			expect((await completeProof(receipt, { notary })).complete).toBe(true);
-		} finally {
-			vi.useRealTimers();
-		}
+		await pendingThenCompleted(`${OTHER_LINE}\n\n`);
 	});
 
 	it('lets a readable copy of the same length replace a garbled one', async () => {
