@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ShareEngine, ShareLinkInfo } from '../flows/share';
 import { defineSelfstoreWidgets, SelfstoreShareElement } from '../entries/widgets';
 
@@ -45,6 +45,12 @@ describe('SelfstoreShareElement copy', () => {
 		el.engine = engine;
 	});
 
+	afterEach(() => {
+		vi.useRealTimers();
+		Reflect.deleteProperty(navigator, 'clipboard');
+		el.remove();
+	});
+
 	it('sets copiedId, emits event, writes clipboard, rerenders, then clears after timeout', async () => {
 		const emitted: Array<{ url: string }> = [];
 		el.addEventListener('selfstore-link-copied', (e: Event) =>
@@ -53,6 +59,7 @@ describe('SelfstoreShareElement copy', () => {
 
 		const copyBtn = el.shadowRoot!.querySelector('button[data-action="copy"]') as HTMLButtonElement;
 		copyBtn.click();
+		await vi.advanceTimersByTimeAsync(0);
 
 		expect(el.shadowRoot!.querySelector('button[data-action="copy"]')?.textContent).toBe('Copied');
 		expect(emitted).toEqual([{ url: 'https://x.test/j#abc123' }]);
@@ -62,5 +69,15 @@ describe('SelfstoreShareElement copy', () => {
 		await vi.advanceTimersByTimeAsync(1500);
 
 		expect(el.shadowRoot!.querySelector('button[data-action="copy"]')?.textContent).toBe('Copy');
+	});
+
+	it('says nothing was copied when the browser refuses the clipboard', async () => {
+		clipboardWrite.mockRejectedValueOnce(new Error('denied'));
+		const emitted: unknown[] = [];
+		el.addEventListener('selfstore-link-copied', (e: Event) => emitted.push(e));
+		(el.shadowRoot!.querySelector('button[data-action="copy"]') as HTMLButtonElement).click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(el.shadowRoot!.querySelector('button[data-action="copy"]')?.textContent).toBe('Copy');
+		expect(emitted).toEqual([]);
 	});
 });

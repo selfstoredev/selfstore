@@ -395,15 +395,22 @@ export class SelfstoreShareElement extends FlowWidget {
 		return null;
 	}
 
+	/** "Copied" and the event only once the browser has taken the link: a
+	 *  refused or absent clipboard must not tell the user it worked. */
 	private copy(id: string, url: string): void {
-		this.#copiedId = id;
-		this.emit('selfstore-link-copied', { url });
-		void navigator.clipboard?.writeText(url).catch(() => undefined);
-		this.rerender();
-		setTimeout(() => {
-			if (this.#copiedId !== id) return;
-			this.#copiedId = null;
-			this.rerender();
-		}, 1500);
+		const ecrit = navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'));
+		void ecrit.then(
+			() => {
+				this.#copiedId = id;
+				this.emit('selfstore-link-copied', { url });
+				this.rerender();
+				setTimeout(() => {
+					if (this.#copiedId !== id) return;
+					this.#copiedId = null;
+					this.rerender();
+				}, 1500);
+			},
+			() => undefined
+		);
 	}
 }
