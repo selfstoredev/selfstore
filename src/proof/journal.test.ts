@@ -358,6 +358,58 @@ describe('digestJournalNotary complete', () => {
 		expect(calls).toBe(2);
 	});
 
+	// Codex review of PR 307 (2026-12-18), findings 1 to 3.
+	it('does not count an empty line as a deposit', async () => {
+		vi.useFakeTimers({ now: Date.parse('2026-12-18T13:00:00Z') });
+		try {
+			const fetch = journal({ deposits: `${OTHER_LINE}\n\n`, tours: [tour('t1', 2)] });
+			const notary = digestJournalNotary({ url: URL_BASE, fetch });
+			const receipt = await deposited(fetch);
+			expect((await completeProof(receipt, { notary })).complete).toBe(false);
+			fetch.serve.deposits = deposits(OTHER_LINE, LINE);
+			vi.advanceTimersByTime(61_000);
+			expect((await completeProof(receipt, { notary })).complete).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('lets a readable copy of the same length replace a garbled one', async () => {
+		const fetch = journal({ deposits: `${OTHER_LINE}\nnot json\n`, tours: [tour('t1', 2)] });
+		const notary = digestJournalNotary({ url: URL_BASE, fetch });
+		const receipt = await deposited(fetch);
+		await expect(completeProof(receipt, { notary })).rejects.toMatchObject({
+			code: 'NOTARY_REFUSED'
+		});
+		fetch.serve.deposits = deposits(OTHER_LINE, LINE);
+		expect((await completeProof(receipt, { notary })).complete).toBe(true);
+	});
+
+	it('says the journal is unavailable instead of reusing a short copy after a failed read', async () => {
+		vi.useFakeTimers({ now: Date.parse('2026-12-18T14:00:00Z') });
+		try {
+			const base = journal({ deposits: deposits(OTHER_LINE), tours: [tour('t1', 2)] });
+			let down = false;
+			const fetch = ((url: string | URL | Request, init?: RequestInit) =>
+				down && String(url).endsWith('/empreintes/depots.jsonl')
+					? Promise.resolve(new Response('', { status: 503 }))
+					: base(url, init)) as typeof globalThis.fetch;
+			const notary = digestJournalNotary({ url: URL_BASE, fetch });
+			const receipt = await deposited(base);
+			expect((await completeProof(receipt, { notary })).complete).toBe(false);
+			vi.advanceTimersByTime(61_000);
+			down = true;
+			await expect(completeProof(receipt, { notary })).rejects.toMatchObject({
+				code: 'NOTARY_UNAVAILABLE'
+			});
+			await expect(completeProof(receipt, { notary })).rejects.toMatchObject({
+				code: 'NOTARY_UNAVAILABLE'
+			});
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('refuses a receipt with no journal id', async () => {
 		const notary = digestJournalNotary({ url: URL_BASE, fetch: journal({}) });
 		const receipt: Receipt = {

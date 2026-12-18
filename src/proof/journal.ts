@@ -109,16 +109,25 @@ const STALE_COPY_MS = 60_000;
  * closes. A last line cut short by the transfer is not one, so a copy that
  * stops in the middle of a deposit counts as missing it.
  */
-function lineCount(deposits: string): number {
-	return deposits.split('\n').length - 1;
+function closedLines(deposits: string): string[] {
+	return deposits.split('\n').slice(0, -1).filter(Boolean);
 }
+
+function lineCount(deposits: string): number {
+	// The lines rankOf reads, no more: an empty line closed by two newlines is
+	// not a deposit, and counting it made a short copy pass for a complete one.
+	return closedLines(deposits).length;
+}
+
+/** Every closed line is JSON: a copy with a garbled line is not a copy to keep. */
+const readable = (deposits: string): boolean =>
+	closedLines(deposits).every((l) => jsonOrNull(l) !== null);
 
 /** 1-based rank of the deposit line whose receipt id is `id`, or 0. */
 function rankOf(deposits: string, id: string, hash: string): number {
 	// Only the lines a newline closes: a last line cut short by the transfer is
 	// a deposit still to come, not an unreadable file.
-	const lines = deposits.split('\n').slice(0, -1).filter(Boolean);
-	for (const [index, text] of lines.entries()) {
+	for (const [index, text] of closedLines(deposits).entries()) {
 		const line = parseLine(text);
 		if (line.recu !== id) continue;
 		if (line.sha256 !== hash) throw refused('the journal lists this receipt for another digest');
@@ -174,18 +183,27 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 	// folded) is read again at most once per STALE_COPY_MS, or as soon as a
 	// newer tour covers more lines, so a round of `completePending()` still
 	// downloads the file once.
-	let best: { text: string; lines: number } | undefined;
+	// A garbled copy is never relied on: it is read again on the next call, and
+	// a readable copy of the same length replaces it. The minute starts only
+	// once a read succeeded, so a notary that stops answering says so instead of
+	// hiding behind the short copy it served last.
+	let best: { text: string; lines: number; readable: boolean } | undefined;
 	let lastRead = Number.NEGATIVE_INFINITY;
 	let lastNeeded = 0;
 	const depositsFile = async (tours: readonly Tour[]): Promise<string> => {
 		const needed = tours.at(-1)?.depots ?? 0;
 		const recent = needed <= lastNeeded && Date.now() - lastRead < STALE_COPY_MS;
-		if (best && (best.lines >= needed || recent)) return best.text;
+		if (best?.readable && (best.lines >= needed || recent)) return best.text;
+		const text = await textOf(await get('/empreintes/depots.jsonl'), WHO);
 		lastRead = Date.now();
 		lastNeeded = needed;
-		const text = await textOf(await get('/empreintes/depots.jsonl'), WHO);
-		const lines = lineCount(text);
-		if (!best || lines > best.lines) best = { text, lines };
+		const copy = { text, lines: lineCount(text), readable: readable(text) };
+		if (
+			!best ||
+			copy.lines > best.lines ||
+			(copy.lines === best.lines && copy.readable && !best.readable)
+		)
+			best = copy;
 		return best.text;
 	};
 
