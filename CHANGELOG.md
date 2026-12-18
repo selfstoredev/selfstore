@@ -16,6 +16,7 @@ version number is not asking you to trust.
 
 ### Fixed
 
+- **An edit undone while the destination is unreachable no longer comes back at the next start.** The save skipped any content that hashed like the last push; an offline edit sat in the local cache alone, so undoing it before the push landed matched the remote again and the cache was never rewritten. The cache now carries a flag while it holds content the remote does not, and such a save rewrites it.
 - **A backup whose manifest names no known generation is refused.** A `selfstore.json` of `{}`, or one with a `version` this release does not know, read as a valid backup, possibly empty, and `importBackup` could replace sound data with it. It now throws `BAD_FORMAT` before anything is applied. Every released version writes `version: 1`, so no backup any of them wrote stops reading.
 - **A completion that answers late no longer overwrites the proof of a newer version of the same file.** `completeProof` and `completePending` wrote the finished proof under its file id without checking that the shelf still held it; a `prove()` on new bytes in between lost its receipt. On a shelf that can be read, the late completion is now dropped and the newer proof kept.
 - **An answer that breaks off after its headers is `NOTARY_UNAVAILABLE`.** Only a failed `fetch` was mapped; a body cut off mid-way made a journal deposit a definitive refusal and threw a bare error out of `completePending()`. Reading the body is now covered too, so the proof stays pending and the other notaries are still asked.
