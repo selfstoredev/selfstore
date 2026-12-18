@@ -101,6 +101,11 @@ function worthReading(tours: readonly Tour[], depositedAt: string): boolean {
 	return tours.some((t) => t.depots > 0 && t.ots === 'bitcoin' && mayCover(t, depositedAt));
 }
 
+/** Number of deposit lines in a copy of the deposits file. */
+function lineCount(deposits: string): number {
+	return deposits.split('\n').filter(Boolean).length;
+}
+
 /** 1-based rank of the deposit line whose receipt id is `id`, or 0. */
 function rankOf(deposits: string, id: string, hash: string): number {
 	const lines = deposits.split('\n').filter(Boolean);
@@ -152,14 +157,17 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 	// The deposits file, read once per state of the tour list: a line covered by
 	// a known tour was already in the copy read after that tour was listed, so a
 	// round that completes many receipts reads the file once, not once each.
+	// Only a copy that holds every line the last tour covers is kept: a CDN can
+	// serve the new tour list before the file it folded, and keeping that stale
+	// copy held every receipt it missed pending until the next tour.
 	let deposits: { key: string; text: string } | undefined;
 	const depositsFile = async (tours: readonly Tour[]): Promise<string> => {
 		const last = tours.at(-1);
 		const key = last === undefined ? '' : `${last.id}:${last.depots}`;
-		if (deposits?.key !== key) {
-			deposits = { key, text: await textOf(await get('/empreintes/depots.jsonl'), WHO) };
-		}
-		return deposits.text;
+		if (deposits?.key === key) return deposits.text;
+		const text = await textOf(await get('/empreintes/depots.jsonl'), WHO);
+		deposits = lineCount(text) >= (last?.depots ?? 0) ? { key, text } : undefined;
+		return text;
 	};
 
 	return {

@@ -280,6 +280,17 @@ describe('digestJournalNotary complete', () => {
 		expect(reads(fetch)).toBe(2);
 	});
 
+	it('reads the deposits file again while its copy misses lines the last tour covers', async () => {
+		const fetch = journal({ deposits: deposits(OTHER_LINE), tours: [tour('t1', 2)] });
+		const notary = digestJournalNotary({ url: URL_BASE, fetch });
+		const receipt = await deposited(fetch);
+		expect((await completeProof(receipt, { notary })).complete).toBe(false);
+
+		fetch.serve.deposits = deposits(OTHER_LINE, LINE);
+		expect((await completeProof(receipt, { notary })).complete).toBe(true);
+		expect(reads(fetch)).toBe(2);
+	});
+
 	it('refuses a receipt with no journal id', async () => {
 		const notary = digestJournalNotary({ url: URL_BASE, fetch: journal({}) });
 		const receipt: Receipt = {
