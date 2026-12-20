@@ -376,6 +376,47 @@ describe('digestJournalNotary complete', () => {
 		expect((await completeProof(receipt, { notary })).complete).toBe(true);
 	});
 
+	// Codex audit of 2026-12-20, findings 1 to 3.
+	it('refuses a deposits file whose line is JSON but not a deposit', async () => {
+		const fetch = journal({ deposits: `{}\n${LINE}\n`, tours: [tour('t1', 2)] });
+		const notary = digestJournalNotary({ url: URL_BASE, fetch });
+		const receipt = await deposited(fetch);
+		await expect(completeProof(receipt, { notary })).rejects.toMatchObject({
+			code: 'NOTARY_REFUSED'
+		});
+	});
+
+	it('keeps a sound copy when a longer garbled one arrives, and recovers', async () => {
+		vi.useFakeTimers({ now: Date.parse('2026-12-20T09:00:00Z') });
+		try {
+			const fetch = journal({ deposits: deposits(OTHER_LINE), tours: [tour('t1', 2)] });
+			const notary = digestJournalNotary({ url: URL_BASE, fetch });
+			const receipt = await deposited(fetch);
+			expect((await completeProof(receipt, { notary })).complete).toBe(false);
+			fetch.serve.deposits = `${OTHER_LINE}\nnot json\nnot json either\n`;
+			vi.advanceTimersByTime(61_000);
+			expect((await completeProof(receipt, { notary })).complete).toBe(false);
+			fetch.serve.deposits = deposits(OTHER_LINE, LINE);
+			vi.advanceTimersByTime(61_000);
+			expect((await completeProof(receipt, { notary })).complete).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('says the journal is unavailable when its tour list is not one', async () => {
+		const fetch = journal({ deposits: deposits(OTHER_LINE, LINE), tours: [tour('t1', 2)] });
+		const html = ((url: string | URL | Request, init?: RequestInit) =>
+			String(url).endsWith('/tours.json')
+				? Promise.resolve(new Response('<html>maintenance</html>', { status: 200 }))
+				: fetch(url, init)) as typeof globalThis.fetch;
+		const notary = digestJournalNotary({ url: URL_BASE, fetch: html });
+		const receipt = await deposited(fetch);
+		await expect(completeProof(receipt, { notary })).rejects.toMatchObject({
+			code: 'NOTARY_UNAVAILABLE'
+		});
+	});
+
 	it('says the journal is unavailable instead of reusing a short copy after a failed read', async () => {
 		vi.useFakeTimers({ now: Date.parse('2026-12-18T14:00:00Z') });
 		try {

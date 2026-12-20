@@ -119,9 +119,33 @@ function lineCount(deposits: string): number {
 	return closedLines(deposits).length;
 }
 
-/** Every closed line is JSON: a copy with a garbled line is not a copy to keep. */
+/** A deposit line names its receipt and its digest: `{}` or `null` is not one, and would shift every rank after it. */
+const isDepositLine = (line: unknown): boolean => {
+	const d = line as { recu?: unknown; sha256?: unknown } | null;
+	return typeof d?.recu === 'string' && typeof d.sha256 === 'string';
+};
+
+/** Every closed line is a deposit: a copy with a garbled or foreign line is not a copy to keep. */
 const readable = (deposits: string): boolean =>
-	closedLines(deposits).every((l) => jsonOrNull(l) !== null);
+	closedLines(deposits).every((l) => isDepositLine(jsonOrNull(l)));
+
+/** The tour list, or NOTARY_UNAVAILABLE for an answer that is not one (an HTML page served with a 200). */
+function readTours(text: string): Tour[] {
+	const tours = (jsonOrNull(text) as { tours?: unknown } | null)?.tours;
+	const valid =
+		Array.isArray(tours) &&
+		tours.every((t) => {
+			const tour = t as Partial<Tour> | null;
+			return (
+				typeof tour?.id === 'string' &&
+				typeof tour.depots === 'number' &&
+				typeof tour.ots === 'string'
+			);
+		});
+	if (!valid)
+		throw new SelfstoreError('NOTARY_UNAVAILABLE', 'the journal served an unreadable tour list');
+	return tours as Tour[];
+}
 
 /** 1-based rank of the deposit line whose receipt id is `id`, or 0. */
 function rankOf(deposits: string, id: string, hash: string): number {
@@ -129,6 +153,7 @@ function rankOf(deposits: string, id: string, hash: string): number {
 	// a deposit still to come, not an unreadable file.
 	for (const [index, text] of closedLines(deposits).entries()) {
 		const line = parseLine(text);
+		if (!isDepositLine(line)) throw refused('the journal published an unreadable deposits file');
 		if (line.recu !== id) continue;
 		if (line.sha256 !== hash) throw refused('the journal lists this receipt for another digest');
 		return index + 1;
@@ -198,10 +223,13 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 		lastRead = Date.now();
 		lastNeeded = needed;
 		const copy = { text, lines: lineCount(text), readable: readable(text) };
+		// Only a readable copy takes the place of a readable one: a garbled answer
+		// longer than the sound copy used to evict it for good.
 		if (
 			!best ||
-			copy.lines > best.lines ||
-			(copy.lines === best.lines && copy.readable && !best.readable)
+			(copy.readable
+				? !best.readable || copy.lines > best.lines
+				: !best.readable && copy.lines > best.lines)
 		)
 			best = copy;
 		return best.text;
@@ -242,9 +270,7 @@ export function digestJournalNotary(options: JournalOptions): Notary {
 		async complete(receipt: Receipt): Promise<Receipt> {
 			const id = receipt.evidence.id;
 			if (id === undefined) throw refused('the receipt carries no journal id');
-			const { tours } = JSON.parse(await textOf(await get('/tours.json'), WHO)) as {
-				tours: Tour[];
-			};
+			const tours = readTours(await textOf(await get('/tours.json'), WHO));
 			if (!worthReading(tours, receipt.depositedAt)) return receipt;
 			const rank = rankOf(await depositsFile(tours), id, receipt.hash);
 			if (rank === 0) return receipt;
