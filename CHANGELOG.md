@@ -17,6 +17,7 @@ version number is not asking you to trust.
 ### Fixed
 
 - **The deposits file copy a journal notary keeps counts only the deposits it can read.** An empty line closed by two newlines counted as a deposit, so a short copy passed for a complete one and a receipt stayed pending; a copy with a garbled line could not be replaced by a readable one of the same length; and a failed read started the one-minute wait anyway, so a journal that stopped answering hid behind the short copy it served last. Empty lines no longer count, a garbled copy is read again and gives way to a readable one, and the wait starts only after a read that succeeded.
+- **A journal notary checks the shape of what it reads.** A deposits line that was JSON but not a deposit (`{}`) counted, shifting every rank after it; a longer garbled copy of the deposits file evicted the sound one for good; and a tour list served as an HTML page with a 200 threw a bare parse error that stopped `completePending()` for every notary. A line must now carry its receipt and digest, only a readable copy replaces a readable one, and an unreadable tour list is `NOTARY_UNAVAILABLE`.
 
 ## [1.8.41] - 2026-12-18
 
