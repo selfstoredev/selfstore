@@ -98,3 +98,14 @@ describe('wellFormed', () => {
 		}
 	});
 });
+
+describe('a full counter', () => {
+	it('carries into the wall, so the next clock stays ordered and well formed', () => {
+		const now = 1_700_000_000_000;
+		const full = `${String(now).padStart(15, '0')}|999999|a`;
+		for (const next of [issue(full, 'b', now), receive(null, full, 'b', now)]) {
+			expect(wellFormed(next)).toBe(true);
+			expect(compare(next, full)).toBeGreaterThan(0);
+		}
+	});
+});

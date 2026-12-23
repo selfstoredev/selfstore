@@ -27,6 +27,7 @@ export {
 	type SyncJournalEntry,
 	type PeerState,
 	type MirrorState,
+	type MirrorExclusion,
 	type ReplicaState,
 	type StoreGroupConfig
 } from '../persistence/store';

@@ -12,6 +12,8 @@ import { createLocalStore, type LocalStore, type LocalStoreOptions } from './sto
 import { memoryCache } from './cache';
 import type { BackupTarget, PeerSource } from './target';
 import { importSnapshot, inspect, type Snapshot } from '../selfstore';
+import { asBytes, readBoxWithSync } from '../selfstore/box';
+import type { SyncMeta } from '../sync';
 
 /** An in-memory BackupTarget with a stat() marker (bumped on each save). */
 function memTarget(kind = 'drive') {
@@ -207,5 +209,54 @@ describe('mirrors: published copies under their own key', () => {
 		await a.store.flush();
 		expect(m.remote).toBe(before); // untouched since the detach
 		expect(a.store.state.mirrors).toEqual([]);
+	});
+
+	it('leaves out what is excluded, with every trace of it, and keeps it through a member edit', async () => {
+		const withheld = { collections: ['secrets'], fields: { accounts: ['token'] } };
+		for (const strategy of ['lww-set', 'lww-map'] as const) {
+			const sync = { fallback: strategy };
+			const a = makeStore(
+				{ accounts: [{ id: 'a1', name: 'old', token: 'T0K3N' }], secrets: [{ id: 'hidden-id' }] },
+				{ sync }
+			);
+			const b = makeStore({ accounts: [] }, { sync });
+			await a.store.init();
+			await b.store.init();
+			await a.store.attachTarget(memTarget().target, { strategy: 'replace-remote' });
+			await b.store.attachTarget(memTarget().target, { strategy: 'replace-remote' });
+			const ma = memTarget();
+			const mb = memTarget();
+			a.store.attachMirror(ma.target, { password: KEY, exclude: withheld });
+			b.store.attachMirror(mb.target, { password: KEY });
+			await until(() => ma.remote !== null && mb.remote !== null);
+
+			const read = await readBoxWithSync(await asBytes(ma.remote!), KEY);
+			const published = JSON.stringify([read.snapshot.collections, read.sidecar]);
+			expect(published).toContain('a1');
+			expect(published).not.toMatch(/T0K3N|token|secrets|hidden-id/);
+			const { meta } = read.sidecar as { meta: SyncMeta };
+			expect(meta.cols.accounts.hashes).toEqual({});
+
+			b.store.attachPeer(view(ma.target), { password: KEY });
+			await b.store.syncNow();
+			expect(b.app.collections.accounts).toEqual([{ id: 'a1', name: 'old' }]);
+			(b.app.collections.accounts[0] as { name: string }).name = 'new';
+			await b.store.flush();
+
+			a.store.attachPeer(view(mb.target), { password: KEY });
+			await a.store.syncNow();
+			expect(a.app.collections.accounts).toEqual([{ id: 'a1', name: 'new', token: 'T0K3N' }]);
+			expect(a.app.collections.secrets).toEqual([{ id: 'hidden-id' }]);
+		}
+	});
+
+	it('refuses to exclude the field records merge by', () => {
+		const { store } = makeStore();
+		expect(() =>
+			store.attachMirror(memTarget().target, {
+				password: KEY,
+				exclude: { fields: { accounts: ['id'] } }
+			})
+		).toThrow(TypeError);
 	});
 });

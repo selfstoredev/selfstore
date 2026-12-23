@@ -14,6 +14,18 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+### Added
+
+- **`attachMirror(target, { password, exclude })` and `createHouseholdGroup({ exclude })`: a published copy can leave data out.** `exclude: { collections: ['secrets'], fields: { accounts: ['token'] } }` drops those collections and record fields from the copy, together with the clocks and hashes that describe them. When a member edits a record they received without a field, this side keeps its own value of it. Attached files always travel, and a copy published before is not recalled. Without `exclude`, nothing changes.
+- **`importBackup(file, { apps })` names the apps whose backups are accepted.** With it, only a backup written by this app or by a listed name is imported (`[]` for this app alone); any other throws `FOREIGN_BACKUP` before a password is asked.
+
+### Fixed
+
+- **`importBackup` refuses another app's backup that would only empty the data.** When the header names another app, there are records here, and the file holds none of their collections, it throws `FOREIGN_BACKUP` and replaces nothing. A backup under another name that shares a collection still imports as before, and a header that names no app accuses no one. An app that relied on such an import passes `apps`.
+- **A destination that could not be read is read before it is written.** After a failed read, a missing change marker or an unlock, the store holds its write back, reports the edit as unsent and retries; a destination found gone or out of reach raises its gate. A first read that shows another app's backup raises `FOREIGN_BACKUP`.
+- **Reopening a backup that reads as empty is an error to retry.** `connectFlow` answered `'started'` and wrote this device's data into it, for `resume()` and for `choose('file', 'open')`. It now stops on `TARGET_UNAVAILABLE`. Choosing a destination to create a backup in still accepts an empty file.
+- **Stricter reading of containers, archive entries and clocks.** Every file a released version wrote still opens.
+
 ## [1.8.42] - 2026-12-23
 
 ### Fixed

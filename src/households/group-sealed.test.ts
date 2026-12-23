@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createLocalStore, type LocalStore } from '../persistence/store';
 import { memoryCache, type LocalCache } from '../persistence/cache';
 import type { BackupTarget, PeerSource } from '../persistence/target';
-import type { Snapshot } from '../selfstore';
+import { importSnapshot, type Snapshot } from '../selfstore';
 import { createHouseholdGroup, HOUSEHOLD_GROUP_KEY, type ShareBackend } from './group';
 import type { CopyLink } from './codec';
 
@@ -168,5 +168,21 @@ describe('the membership record in the sealed space', () => {
 		const group = createHouseholdGroup({ store, kv: cache.kv, backend: stubBackend() });
 		await group.startShare();
 		expect(await cache.kv.get(HOUSEHOLD_GROUP_KEY)).toBeDefined();
+	});
+
+	it('publishes its copy without what the host excludes', async () => {
+		const cache = memoryCache();
+		const store = await makeStore(cache);
+		const copy = memTarget();
+		const group = createHouseholdGroup({
+			store,
+			kv: cache.kv,
+			backend: { ...stubBackend(), copyTarget: () => copy },
+			exclude: { collections: ['records'] }
+		});
+		const { key } = await group.startShare();
+		await store.flush();
+		const { collections } = await importSnapshot((await copy.load())!, { password: key });
+		expect(collections).toEqual({});
 	});
 });

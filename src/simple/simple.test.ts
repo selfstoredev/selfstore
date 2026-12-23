@@ -339,6 +339,42 @@ describe('selfstore() - the simple store', () => {
 		await expect(store.importBackup(new Blob(['junk']))).rejects.toBeTruthy();
 	});
 
+	it("importBackup refuses another app's backup that would only empty the data", async () => {
+		const { store } = await makeStore();
+		const other = await selfstore('simple-stranger', { cache: memoryCache() });
+		open.push(other as unknown as SimpleStore<Schema>);
+		await other.put('recipes', { id: 'r1' });
+		const theirs = await other.exportBackup();
+
+		await store.importBackup(theirs); // nothing here to lose
+		await store.clear('recipes' as 'todos');
+		await store.put('todos', { id: 'mine', text: 'kept' });
+		await expect(store.importBackup(theirs)).rejects.toMatchObject({ code: 'FOREIGN_BACKUP' });
+		expect(store.all('todos').map((r) => r.id)).toEqual(['mine']);
+
+		await store.importBackup(theirs, { apps: ['simple-stranger'] });
+		expect(store.all('todos')).toEqual([]);
+	});
+
+	it('importBackup with `apps` accepts this app and the names listed, nothing else', async () => {
+		const { store } = await makeStore();
+		await store.put('todos', { id: 'mine', text: 'kept' });
+		const own = await store.exportBackup();
+		const other = await selfstore<Schema>('simple-other', { cache: memoryCache() });
+		open.push(other);
+		await other.put('todos', { id: 'theirs', text: 'same collections' });
+		const theirs = await other.exportBackup();
+
+		await expect(store.importBackup(theirs, { apps: [] })).rejects.toMatchObject({
+			code: 'FOREIGN_BACKUP'
+		});
+		expect(store.all('todos').map((r) => r.id)).toEqual(['mine']);
+		await store.importBackup(theirs, { apps: ['simple-other'] });
+		expect(store.all('todos').map((r) => r.id)).toEqual(['theirs']);
+		await store.importBackup(own, { apps: [] });
+		expect(store.all('todos').map((r) => r.id)).toEqual(['mine']);
+	});
+
 	it('importBackup migrates an older schema and refuses a newer one, before replacing anything', async () => {
 		const v1 = await selfstore<Schema>('simple-schema', { cache: memoryCache(), schema: 1 });
 		open.push(v1);

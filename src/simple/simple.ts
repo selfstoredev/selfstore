@@ -39,7 +39,7 @@ import { SelfstoreError } from '../selfstore/errors';
 import { sha256Hex } from '../selfstore/digest';
 import { toBytes, type FileBytes } from './bytes';
 import { type PasswordPolicy } from '../selfstore';
-import { asBytes, readBoxWithSync } from '../selfstore/box';
+import { asBytes, readBoxMeta, readBoxWithSync } from '../selfstore/box';
 import { RESERVED_COLLECTION_PREFIX } from '../selfstore/types';
 import { saveToDisk } from '../selfstore/targets/local';
 import {
@@ -248,8 +248,16 @@ export interface SimpleStore<
 	 *  pending flag stands, and the app must not record a backup. */
 	downloadBackup(filename?: string): Promise<boolean>;
 	/** Load a backup file into this store, replacing the local data (removals
-	 *  propagate like edits). Throws PASSWORD_REQUIRED / DECRYPT_FAILED. */
-	importBackup(file: Blob | Uint8Array, opts?: { password?: string }): Promise<void>;
+	 *  propagate like edits). Throws PASSWORD_REQUIRED / DECRYPT_FAILED.
+	 *
+	 *  A backup another app wrote is refused (FOREIGN_BACKUP) when it holds none
+	 *  of the collections that have records here: importing it would only empty
+	 *  them. `apps` replaces that rule with a list: only a backup written by this
+	 *  app or by one of those names is accepted (`[]` for this app alone). */
+	importBackup(
+		file: Blob | Uint8Array,
+		opts?: { password?: string; apps?: readonly string[] }
+	): Promise<void>;
 
 	// --- Observability ------------------------------------------------------
 	/** Headless status: { state, severity, action, labelKey } - map labelKey to
@@ -432,6 +440,29 @@ function schemaVersionOf(sidecar: unknown): number {
 	if (typeof sidecar !== 'object' || sidecar === null) return 0;
 	const v = (sidecar as { schemaVersion?: unknown }).schemaVersion;
 	return Number.isInteger(v) && (v as number) >= 0 ? (v as number) : 0;
+}
+
+/** The app that wrote a backup, when it is not `app`. A header that does not
+ *  say accuses no one. */
+async function otherWriter(bytes: Uint8Array, app: string): Promise<string | null> {
+	const writer: unknown = (await readBoxMeta(bytes)).app;
+	return typeof writer === 'string' && writer !== '' && writer !== app ? writer : null;
+}
+
+const foreignBackup = (writer: string, app: string): SelfstoreError =>
+	new SelfstoreError(
+		'FOREIGN_BACKUP',
+		`importBackup(): this backup was written by app "${writer}", not "${app}". Nothing was replaced.`
+	);
+
+/** Whether replacing `held` by `incoming` would only empty it: there are
+ *  records here, and not one of their collections exists over there. */
+function onlyEmpties(
+	held: Record<string, unknown[]>,
+	incoming: Record<string, unknown[]>
+): boolean {
+	const names = Object.keys(held).filter((name) => held[name].length > 0);
+	return names.length > 0 && !names.some((name) => Object.hasOwn(incoming, name));
 }
 
 /** The app's own collections, without the library's `__*` bookkeeping. */
@@ -804,11 +835,17 @@ export async function selfstore<
 			if (written) store.markDownloaded();
 			return written;
 		},
-		async importBackup(file: Blob | Uint8Array, opts?: { password?: string }): Promise<void> {
+		async importBackup(
+			file: Blob | Uint8Array,
+			opts?: { password?: string; apps?: readonly string[] }
+		): Promise<void> {
+			const bytes = await asBytes(file);
+			const writer = await otherWriter(bytes, app);
+			if (writer && opts?.apps && !opts.apps.includes(writer)) throw foreignBackup(writer, app);
 			// Judged by the schema that wrote it, as a remote copy is: a newer one
 			// is refused, an older one is migrated BEFORE it replaces anything,
 			// since the next save stamps the current version over it for good.
-			const { snapshot, sidecar } = await readBoxWithSync(await asBytes(file), opts?.password);
+			const { snapshot, sidecar } = await readBoxWithSync(bytes, opts?.password);
 			const fromVersion = schemaVersionOf(sidecar);
 			if (fromVersion > schema) {
 				throw new SelfstoreError(
@@ -821,7 +858,11 @@ export async function selfstore<
 			const read = { collections: withoutReserved(snapshot.collections), files: snapshot.files };
 			const snap =
 				options.migrate && fromVersion < schema ? options.migrate(fromVersion, read) : read;
-			collections = (snap.collections ?? {}) as Record<string, SimpleRecord[]>;
+			const next = (snap.collections ?? {}) as Record<string, SimpleRecord[]>;
+			if (writer && !opts?.apps && onlyEmpties(collections, next)) {
+				throw foreignBackup(writer, app);
+			}
+			collections = next;
 			files = snap.files ?? [];
 			emitData();
 			store.schedule();

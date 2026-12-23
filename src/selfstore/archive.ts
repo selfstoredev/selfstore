@@ -55,10 +55,12 @@ export async function unzip(
 	try {
 		return unzipSync(bytes, {
 			filter: (f) => {
-				if (f.originalSize > maxEntryBytes) {
+				// A stored entry yields its packed size, whatever size it declares.
+				const size = Math.max(f.size, f.originalSize);
+				if (size > maxEntryBytes) {
 					throw new SelfstoreError('TOO_LARGE', `Archive entry "${f.name}" is too large.`);
 				}
-				total += f.originalSize;
+				total += size;
 				if (total > maxTotalBytes) {
 					throw new SelfstoreError('TOO_LARGE', 'Archive total size exceeds the guard.');
 				}
@@ -160,7 +162,13 @@ export function entriesToSnapshot(entries: Record<string, Uint8Array>): Snapshot
 		if (bytes === undefined) {
 			throw new SelfstoreError('BAD_FORMAT', `Archive is missing the bytes of file "${m.id}".`);
 		}
-		return { ...m, bytes };
+		// The same defaults as putFile.
+		return {
+			...m,
+			name: typeof m.name === 'string' ? m.name : m.id,
+			mime: typeof m.mime === 'string' ? m.mime : 'application/octet-stream',
+			bytes
+		};
 	});
 	return { collections: manifest.collections ?? {}, files };
 }

@@ -22,6 +22,7 @@ import { randomId, type CopyLink, type SharePayload } from './codec';
 import type { BackupTarget, PeerSource } from '../persistence/target';
 import type { KV } from '../persistence/cache';
 import type { LocalStore } from '../persistence/store';
+import type { MirrorExclusion } from '../persistence/mirror-exclusion';
 
 // --- Injected abstractions --------------------------------------------------
 
@@ -243,8 +244,11 @@ export function createHouseholdGroup(deps: {
 	 *  given, start/join bind the share to that file and the engine goes
 	 *  dormant whenever another one is attached. Omit on single-wallet hosts. */
 	wallet?: () => Promise<string | null>;
+	/** Collections and fields the published copy never carries (see
+	 *  attachMirror). The bulletin's projection stays the backend's to scrub. */
+	exclude?: MirrorExclusion;
 }): HouseholdGroup {
-	const { store, kv, backend, wallet } = deps;
+	const { store, kv, backend, wallet, exclude } = deps;
 	const storageKey = deps.storageKey ?? HOUSEHOLD_GROUP_KEY;
 	// Where the record lives: the sealed space when the host hands one over.
 	const recordKv = deps.sealedKv ?? kv;
@@ -345,7 +349,8 @@ export function createHouseholdGroup(deps: {
 		if (store.state.mirrors.some((m) => m.id === id)) return;
 		store.attachMirror(backend.copyTarget(group.myCopy.fileId), {
 			password: group.key,
-			id
+			id,
+			exclude
 		});
 	}
 

@@ -395,6 +395,9 @@ await store.advanced.attachMirror(driveTarget.secondary({ auth, kv }, fileId),
                                   { password: linkKey });  // republished on every save
 ```
 
+Add `exclude: { collections: ['secrets'], fields: { accounts: ['token'] } }` to keep
+data out of that copy. Everything else, attached files included, reaches every reader.
+
 READING another member's copy stays your job. The `drive.file` scope only sees
 files this app created or the user picked. Fetching someone else's link-shared
 file needs either the Google Picker (a gesture per file, plus a third-party
