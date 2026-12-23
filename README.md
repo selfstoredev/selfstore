@@ -8,7 +8,7 @@
 
 **Local-first storage for browser apps, batteries included.** Your data lives
 on the user's device, syncs across their devices without a server, and leaves
-as a portable encrypted backup they actually own.
+as a portable backup they actually own, encrypted once you set a password.
 
 ```ts
 import { selfstore } from 'selfstore';
@@ -36,18 +36,28 @@ reload, a real file on the disk as their home, and an encrypted ZIP
 ## Going further is one call each
 
 ```ts
-// Multi-device sync: connect a destination the USER owns.
-await store.connectDrive(gisDriveAuth({ clientId }));  // Google Drive
-await store.connectFile();                             // a file on disk (Chromium, or any desktop shell)
-await store.connectWebdav({ url, username, password: appPassword }); // Nextcloud & friends
+import { gisDriveAuth } from 'selfstore';
 
-// End-to-end encryption of everything that leaves the device.
-await store.protect('a passphrase the user chose');
+// Multi-device sync: connect ONE destination the USER owns.
+const outcome = await store.connectDrive(gisDriveAuth({ clientId })); // Google Drive
+// or: await store.connectFile();   // a file on disk (Chromium, or any desktop shell)
+// or: await store.connectWebdav({ url, username, password: appPassword }); // Nextcloud & friends
 
-// A portable encrypted .zip the user can walk away with. False when they closed
-// the save dialog - nothing was written, so do not tell them they are covered.
+// End-to-end encryption of everything that leaves the device. It needs the
+// connected destination: without one, protect() throws NOT_CONNECTED.
+if (outcome === 'started' || outcome === 'merged') {
+  await store.protect('a passphrase the user chose');
+}
+
+// A portable .zip the user can walk away with, encrypted while protected. False
+// when they closed the save dialog - nothing was written, so do not tell them
+// they are covered.
 const saved = await store.downloadBackup();
 ```
+
+**Without a password, the destination receives a plain ZIP that whoever holds it
+can read.** To never write one, pass the password on the connect itself:
+`connectFile({ password })` encrypts a new destination from its first write.
 
 `connectDrive`, `connectFile` and `connectWebdav` each resolve to what
 happened:
@@ -98,6 +108,8 @@ on it. `put()` enforces it immediately with a clear error instead of letting
 the record silently never sync. A different field name is one option away:
 
 ```ts
+import { selfstore } from 'selfstore';
+
 const store = await selfstore('crm', { sync: { ids: { contacts: 'uuid' } } });
 ```
 
@@ -191,6 +203,8 @@ issues typed receipts takes the type as an option of the notary
 (`digestJournalNotary({ url, type: 'affichage' })`), sent with every deposit.
 
 ```ts
+import { completeProof, digestJournalNotary, prove } from 'selfstore/proof';
+
 const notary = digestJournalNotary({ url: 'https://journal.example' });
 const proof = await prove(bytes, { notary, label: 'inventory', store, file });
 // the next day, or at the next launch
@@ -222,7 +236,7 @@ genuine.
 
 The store never ships UI copy. Its status descriptor, `store.status`, carries
 a `severity`, an optional `action` and a stable `labelKey` like
-`status.synced`. Its typed errors, `store.error`, carry `{ code, labelKey }`
+`status.saved`. Its typed errors, `store.error`, carry `{ code, labelKey }`
 with keys like `error.authExpired`. You map the keys to your own wording and
 language. The raw English `message` is for logs only.
 
@@ -320,14 +334,15 @@ selfstore exists so an app can *prove* its local-first claims instead of
 asserting them:
 
 - **No server anywhere in the loop.** Save, backup, restore and merge all run
-  in the browser. There is nothing to host and nothing that sees the data.
+  in the browser. There is nothing to host.
 - **The user owns a real file.** See "Backup files" above. It is a documented
   ZIP, readable by anything that follows the spec.
 - **Encrypted on the device and beyond it.** The local cache is sealed at rest
-  under a per-device key (see "Security model" below), and everything is
-  end-to-end encrypted as soon as it goes to a file or the cloud. The cipher is AES-256-GCM over an Argon2id-derived key,
-  with parameters stored per file so old backups keep decrypting when defaults
-  improve.
+  under a per-device key (see "Security model" below). Once a password is set,
+  everything that goes to a file or the cloud is end-to-end encrypted; without
+  one, it is a plain ZIP. The cipher is AES-256-GCM over an Argon2id-derived
+  key, with parameters stored per file so old backups keep decrypting when
+  defaults improve.
 - **Offline is the normal case.** The working copy is IndexedDB, and durable
   homes and merges catch up whenever the device is back online.
 - **Leaving is easy.** The format is stable across generations, so a file
@@ -389,6 +404,8 @@ end both. Every failure carries a code, so a refused grant and a lost session re
 differently.
 
 ```ts
+import { driveTarget } from 'selfstore/advanced';
+
 const { fileId } = await driveTarget.createCompanion({ auth, fileName: 'my copy.zip' });
 await driveTarget.share({ auth, fileId });                 // link-readable, ciphertext only
 await store.advanced.attachMirror(driveTarget.secondary({ auth, kv }, fileId),
@@ -418,12 +435,15 @@ analysis.
 Four destinations are built in. A **disk file** uses File System Access, needs
 truly zero backend and runs on Chromium. **Google Drive** takes a `DriveAuth`.
 `gisDriveAuth` is the client-only reference, with occasional re-consent, and a
-tiny refresh-token broker buys "connected for good". The cloud only ever sees
-opaque encrypted bytes. **WebDAV** covers Nextcloud and friends, with
+tiny refresh-token broker buys "connected for good". **WebDAV** covers Nextcloud and friends, with
 credentials sealed at rest under a non-extractable device key.
 **S3-compatible buckets** cover Amazon S3, Cloudflare R2, Backblaze B2 and
 MinIO. The browser signs each request with SigV4 itself, with no vendor SDK,
 and the secret is sealed at rest like the WebDAV credentials.
+
+With a password, each of them holds only ciphertext and a small cleartext header.
+Without one, each holds a plain ZIP its operator can read. `requireEncryption`
+refuses the second case.
 
 To add your own, implement `BackupTarget { kind / save / load / isReady / reconnect /
 disconnect }` from `selfstore/advanced` with any `kind` string (say `'ipfs'`)
@@ -485,8 +505,10 @@ const persistence = {
   stored per file. It runs in a Web Worker (shipped as
   `selfstore/kdf-worker`), falling back to the main thread with byte-identical
   results wherever workers cannot load.
-- The cosmetic header fields (`app`, `appVersion`, `createdAt`) are cleartext
-  and NOT authenticated, so never base a security decision on them.
+- The header fields (`app`, `appVersion`, `createdAt`) are cleartext. Changing
+  one in an encrypted file makes it fail to open (`DECRYPT_FAILED`, or
+  `SIGNATURE_INVALID` for a group copy). But `meta()` reads them before any
+  check, and a plain backup has none, so never base a security decision on them.
 - Passwords are JavaScript strings, and the platform gives no way to zeroize
   them.
   Derived keys are non-extractable WebCrypto keys.

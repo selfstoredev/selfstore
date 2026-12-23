@@ -1,10 +1,9 @@
 # Recipes
 
 Copy-paste solutions to the things people actually do with selfstore, ordered
-the way an app grows: start with the simple store (recipes 1-6), drop to the
-backup-file layer when you only need files (7), and reach for
-`selfstore/advanced` / `selfstore/groups` when your architecture asks for it
-(8-12). Everything is ESM + TypeScript.
+the way an app grows: the simple store first, then the backup-file layer, then
+`selfstore/advanced` and `selfstore/groups` when your architecture asks for it.
+Everything is ESM + TypeScript.
 
 ## 1. Start an app (five lines, no config)
 
@@ -59,6 +58,12 @@ preloadGoogleIdentity(); // contacts accounts.google.com, so call it only there
 ```
 
 ## 3. Encrypt end to end, and hand the user a real backup
+
+`protect()` encrypts the connected destination, so connect one first (recipe 2).
+With none - or after a connect that answered `'cancelled'` or `'manual'` - it
+throws `NOT_CONNECTED`. Until it is called, the destination and the downloaded
+file are plain ZIPs; `connectDrive(auth, { password })` encrypts a new
+destination from its first write.
 
 ```ts
 await store.protect('a passphrase the user chose'); // AES-256-GCM over Argon2id
@@ -150,6 +155,8 @@ merge keys on. The simple store enforces it at `put()` with a clear error
 instead of letting a record silently never sync.
 
 ```ts
+import { selfstore } from 'selfstore';
+
 await store.put('todos', { id: crypto.randomUUID(), text: 'good' });
 
 // Your records key on another field? One option:
@@ -169,7 +176,7 @@ The store is headless: it ships stable KEYS, you ship the copy.
 
 ```ts
 store.subscribe(() => {
-  statusBar.textContent = t(store.status.labelKey);   // e.g. 'status.synced'
+  statusBar.textContent = t(store.status.labelKey);   // e.g. 'status.saved'
   if (store.error) toast(t(store.error.labelKey));    // e.g. 'error.authExpired'
 });
 
@@ -262,21 +269,27 @@ stay simple and reach down for single calls.
 ## 9. Destinations on the advanced store (and silent reboot)
 
 ```ts
-import { driveTarget, fileTarget, webdavTarget, gisDriveAuth } from 'selfstore/advanced';
+import { gisDriveAuth } from 'selfstore';
+import {
+  createLocalStore, indexedDbCache, driveTarget, fileTarget, webdavTarget
+} from 'selfstore/advanced';
 
-const auth = gisDriveAuth({ clientId: GOOGLE_CLIENT_ID });
-const drive = () => driveTarget.connect({ auth, kv: cache.kv, fileName: 'my-app.zip' });
+const cache = indexedDbCache('my-app');
+const drive = {
+  auth: gisDriveAuth({ clientId: GOOGLE_CLIENT_ID }), kv: cache.kv, fileName: 'my-app.zip'
+};
 
 const store = createLocalStore({
   app: 'my-app', schemaVersion: 1, gather, apply, cache,
-  restoreTarget: async (kind) => (kind === 'drive' ? drive() : null), // silent reboot
+  restoreTarget: async (kind) => (kind === 'drive' ? driveTarget.fromSession(drive) : null), // silent reboot
 });
 await store.init();
 
 // On a user click (opens Google consent the first time):
-await store.attachTarget(await drive(), { strategy: 'merge', password });
+const target = await driveTarget.connect(drive);
+if (target) await store.attachTarget(target, { strategy: 'merge', password }); // null: cancelled
 
-// Disk file (Chromium) and WebDAV work alike:
+// Disk file (Chromium) and WebDAV work alike, null included:
 const f = await fileTarget.connect({ kv: cache.kv, fileName: 'my-app.zip' });
 const w = await webdavTarget.connect({ kv: cache.kv, config: { url, username, password } });
 ```
@@ -515,10 +528,12 @@ defineSelfstoreWidgets(); // <selfstore-connect>, <selfstore-gate>, <selfstore-s
   selfstore-connect::part(button-primary) { text-transform: uppercase; }
 </style>
 <script type="module">
+  import { gisDriveAuth } from 'selfstore';
+
   const el = document.querySelector('#connect');
   el.store = store; // the simple store (or a hand-built FlowHost)
   el.targets = { drive: gisDriveAuth({ clientId }), file: true, webdav: true };
-  el.labels = { 'connect.title': 'Ou garder vos donnees ?' }; // partial, merges over EN
+  el.labels = { 'connect.title': 'Où garder vos données\u00A0?' }; // partial, merges over EN
   el.addEventListener('selfstore-connected', (e) => console.log(e.detail.outcome));
 </script>
 ```
@@ -539,16 +554,19 @@ $effect(() => {
 recipe 6: it opens itself while `status.action === 'choose-destination'`, shuts
 as soon as the store has a home, and offers the honest way out. It takes the
 connect knobs (`targets`, `options`, `icons`, `recommended`, `advanced`) and
-passes them down; your own chrome goes in three slots.
+passes them down; your own chrome goes in three slots. On the gate those knobs are
+properties: a `recommended` attribute is read by `<selfstore-connect>` and
+`<selfstore-storage>` only.
 
 ```html
-<selfstore-gate id="gate" recommended="file">
+<selfstore-gate id="gate">
   <img slot="brand" src="/logo.svg" alt="" />
   <a slot="extra" href="/?demo">See the demo instead</a>
 </selfstore-gate>
 <script type="module">
   const gate = document.querySelector('#gate');
   gate.targets = { file: true, webdav: true };
+  gate.recommended = 'file';
   gate.store = store; // set last: the gate opens as soon as it can read the status
   gate.addEventListener('selfstore-gate-deferred', () => track('device-only'));
 </script>

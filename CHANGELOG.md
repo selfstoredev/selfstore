@@ -14,6 +14,13 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The printed examples run as printed.** Wrong or missing imports in the README, `PEERS.md` and the skill, a label key that does not exist (`status.synced` is `status.saved`), an attribute `<selfstore-gate>` ignores (`recommended` is a property there), and a Drive target attached without checking for a cancelled consent.
+- **The docs say that `protect()` needs a connected destination**, and that without a password a destination receives a plain ZIP. The README claimed the cloud only ever sees encrypted bytes.
+- **`llms.txt` names `selfstore/passkey`** and no longer says the header of an encrypted backup is unauthenticated: changing it makes the file fail to open. `SPEC.md` said the same of slot ids, and section 7 gave empty associated data where the password envelope uses the `meta.json` bytes; the format is unchanged.
+- **The playground** no longer throws on "Download an encrypted backup" when no file is connected, no longer says "Connected" after a closed picker, runs the button of its status line, and installs 1.8.44.
+
 ## [1.8.44] - 2026-12-23
 
 ### Added

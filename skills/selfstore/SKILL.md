@@ -5,7 +5,7 @@ description: Give a browser app saving, backup, restore and multi-device sync wi
 
 # Storing a browser app's data with selfstore
 
-One npm package, nine imports. The store OWNS the data: named JSON collections
+One npm package. The store OWNS the data: named JSON collections
 plus binary files, never interpreted. ESM, TypeScript, browser-first, MIT.
 
 ```sh
@@ -81,11 +81,19 @@ visitor.
 ## Growing, one call at a time
 
 ```ts
-await store.connectDrive(gisDriveAuth({ clientId })); // or connectFile / connectWebdav / connectS3
-await store.protect(passphrase); // end-to-end encryption from here on
+import { gisDriveAuth } from 'selfstore';
+
+const outcome = await store.connectDrive(gisDriveAuth({ clientId })); // or connectFile / connectWebdav / connectS3
+if (outcome === 'started' || outcome === 'merged') {
+  await store.protect(passphrase); // end-to-end encryption from here on
+}
 await store.downloadBackup(); // hand the user a real .zip
 await store.importBackup(file); // REPLACES local data
 ```
+
+`protect()` needs a connected destination and throws `NOT_CONNECTED` without one.
+Until a password is set, the destination and the downloaded file are plain ZIPs:
+never tell a user their backup is encrypted before that.
 
 Binary files live in the same store, backup and merge. `putFile` defaults the
 id to the SHA-256 of the bytes: keep that default. Files merge by union on id
