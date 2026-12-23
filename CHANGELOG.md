@@ -14,6 +14,8 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+## [1.8.42] - 2026-12-23
+
 ### Fixed
 
 - **Connecting with a wrong password no longer answers `'merged'`.** `connectDrive`, `connectFile`, `connectWebdav`, `connectS3` and `connectTarget` attached the encrypted backup, locked the store and still resolved to `'merged'`, documented as "both sides folded, nothing lost". The password is now tried before anything changes, and a wrong one throws `DECRYPT_FAILED`. A password given for a backup that is not encrypted attached and gated the store the same way; it now throws `UNEXPECTEDLY_UNENCRYPTED` first. On the advanced store, `inspectTarget(target, { password })` runs the same check.
