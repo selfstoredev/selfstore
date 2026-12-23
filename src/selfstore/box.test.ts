@@ -342,4 +342,24 @@ describe('box: bad input', () => {
 			code: 'BAD_FORMAT'
 		});
 	});
+
+	it('reads only what it can also inspect: a container starts as a ZIP', async () => {
+		const bytes = await writeBox(sample(), { app: 'test-app' });
+		const shifted = new Uint8Array(bytes.length + 1);
+		shifted.set(bytes, 1);
+		const view = new DataView(shifted.buffer);
+		// Every offset of the archive moves with the leading byte, so it still opens.
+		const end = shifted.length - 22;
+		let entry = view.getUint32(end + 16, true) + 1;
+		view.setUint32(end + 16, entry, true);
+		while (view.getUint32(entry, true) === 0x02014b50) {
+			view.setUint32(entry + 42, view.getUint32(entry + 42, true) + 1, true);
+			const names = [28, 30, 32].map((at) => view.getUint16(entry + at, true));
+			entry += 46 + names[0] + names[1] + names[2];
+		}
+		expect(Object.keys(unzipSync(shifted))).toContain('meta.json');
+
+		await expect(readBoxMeta(shifted)).rejects.toMatchObject({ code: 'BAD_FORMAT' });
+		await expect(readBox(shifted)).rejects.toMatchObject({ code: 'BAD_FORMAT' });
+	});
 });
