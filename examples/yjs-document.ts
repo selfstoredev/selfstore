@@ -64,8 +64,12 @@ export async function run() {
 	store.onChange(fold);
 
 	// 4. From here it is a normal selfstore app.
-	await store.connectFile(); // or connectDrive / connectWebdav / connectS3
-	await store.protect('a passphrase the user chose');
+	const outcome = await store.connectFile(); // or connectDrive / connectWebdav / connectS3
+	// protect() needs a connected destination: a closed picker ('cancelled') or a
+	// browser without one ('manual') leaves the document on this device alone.
+	if (outcome === 'started' || outcome === 'merged') {
+		await store.protect('a passphrase the user chose');
+	}
 
 	body.insert(0, 'typed on this device');
 	return { doc, body, compact: () => compact(store, doc) };

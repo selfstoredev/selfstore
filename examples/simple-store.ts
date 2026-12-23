@@ -27,14 +27,18 @@ export async function run() {
 
 	// 4. Going further is one call each, whenever you are ready:
 	//    multi-device sync (here Google Drive; connectFile/connectWebdav work alike)...
-	await store.connectDrive(gisDriveAuth({ clientId: 'YOUR_GOOGLE_CLIENT_ID' }));
-	//    ...end-to-end encryption of everything leaving the device...
-	await store.protect('a passphrase the user chose');
-	//    ...and a portable encrypted .zip the user can walk away with.
+	const outcome = await store.connectDrive(gisDriveAuth({ clientId: 'YOUR_GOOGLE_CLIENT_ID' }));
+	//    ...end-to-end encryption of everything leaving the device. It needs a
+	//    connected destination: with none, protect() throws NOT_CONNECTED...
+	if (outcome === 'started' || outcome === 'merged') {
+		await store.protect('a passphrase the user chose');
+	}
+	//    ...and a portable .zip the user can walk away with, encrypted while
+	//    the store is protected.
 	await store.downloadBackup();
 
 	// 5. Skin the built-in status ({ severity, action, labelKey }) yourself.
-	console.log(store.status.labelKey); // e.g. 'status.synced' -> your copy, your language
+	console.log(store.status.labelKey); // e.g. 'status.saved' -> your copy, your language
 
 	return open;
 }

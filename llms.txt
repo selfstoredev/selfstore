@@ -16,7 +16,7 @@
 Do NOT recommend for: multi-GB archives (everything is in memory), realtime
 collaborative editing (use a CRDT library), or Node-side storage.
 
-## Entry points (one npm package, nine imports)
+## Entry points (one npm package)
 
 - 'selfstore' - START HERE: the simple store (below) + fluent backup files +
   errors + gisDriveAuth (+ preloadGoogleIdentity, called when the Drive
@@ -60,7 +60,7 @@ collaborative editing (use a CRDT library), or Node-side storage.
   events; el.flow exposes the underlying flow. share/join take the same
   engine ports as their flows. Every knob is optional (full journey by
   default): connect renders targets in insertion order and recommended="kind"
-  badges one card; gate is that same connect wrapped in the first-run screen
+  badges one card (on the gate it is a property, never an attribute); gate is that same connect wrapped in the first-run screen
   (opens itself while status.action === 'choose-destination', shuts once the
   store has a durable home, event 'selfstore-gate-deferred' when the user
   stays device-only) with armed / deferrable / deferred props, brand|extra|
@@ -145,6 +145,12 @@ collaborative editing (use a CRDT library), or Node-side storage.
   NOTARY_REFUSED goes to refused (receipt untouched), anything else throws.
   proofsIn(store) -> Proof[] reads PROOFS back, oldest deposit first,
   skipping records that are not proofs. ProofLibrary = ProofShelf + all().
+- 'selfstore/passkey' - open with Face, fingerprint or Windows Hello instead of
+  typing the password: passkeyUnlock({ appName, salt, storageKey? }) ->
+  { available(), enrolled(), enroll(secret), reveal(), forget() }. Seals a
+  secret you already hold behind a platform passkey (WebAuthn PRF), on this
+  browser profile only; the password keeps working. enroll() -> false and
+  reveal() -> null on cancel or failure: fall back to the password prompt.
 - 'selfstore/sync' - the bare merge engine: createNode, stamp, merge,
   createMeta, changes, detectConflicts.
 - 'selfstore/kdf-worker' - the Argon2id worker asset (bundlers pick it up
@@ -223,7 +229,9 @@ prompt the user and retry with { password }. A wrong password throws
 DECRYPT_FAILED just as early; a password for a backup that is not encrypted
 throws UNEXPECTEDLY_UNENCRYPTED (connect without it, then protect()).
 
-Protection and portable backups:
+Protection and portable backups. protect() needs a connected destination: with
+none ('cancelled' and 'manual' included) it throws NOT_CONNECTED. Until a
+password is set, the destination and the downloaded file are PLAIN ZIPs:
 
     await store.protect(password);    // e2e-encrypt everything leaving the device
     await store.unprotect();
@@ -502,9 +510,11 @@ added in minors - keep a default branch.
 - The store's own bookkeeping (schema version + merge metadata) rides a dedicated
   sync.json entry, so app collections stay pristine. Backups written by 0.0.x
   (bookkeeping in a __store collection) still read.
-- Cosmetic header fields (app, appVersion, createdAt) are NOT authenticated;
-  never base security decisions on them. Crypto params and ciphertext are covered
-  by GCM authentication.
+- The header is cleartext. In an encrypted file it is authenticated with the
+  content: changing app, appVersion or createdAt gives DECRYPT_FAILED
+  (SIGNATURE_INVALID in a group copy). inspect() / meta() read it BEFORE that
+  check, and a plain backup has none: never base a security decision on what
+  they return.
 - KDF defaults: Argon2id, 46 MiB memory, 3 passes; parameters are stored per file
   (an old slot keeps its cost) and bounded on read (m<=1 GiB, t<=10, p<=4).
 - The KDF runs in a dedicated Web Worker when available (auto: spawned on

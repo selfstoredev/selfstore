@@ -21,10 +21,12 @@ npm run dev
   Reload the page and the text is still there. Nothing left the tab.
 - **Keep it in a file on my disk** runs `store.connectFile()`. On a Chromium
   browser you pick a real `.zip` once and every later change rewrites that same
-  file. Elsewhere the store falls back to `'manual'` and says so.
-- **Download an encrypted backup** turns on `protect()` and hands over the file.
-  `downloadBackup()` returns `false` when the save dialog is dismissed, and the
-  page says nothing was written rather than claiming a backup exists.
+  file. It is a plain ZIP: the page sets no password on it. Elsewhere the store
+  falls back to `'manual'` and says so, and a closed picker connects nothing.
+- **Download an encrypted backup** writes one file with
+  `backup(...).encryptedWith(password).toDisk()`, connected or not. It returns
+  `false` when the save dialog is dismissed, and the page says nothing was
+  written rather than claiming a backup exists.
 
 ## One honest caveat about the embedded preview
 

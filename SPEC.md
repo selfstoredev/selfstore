@@ -121,7 +121,8 @@ envelope (section 13) wraps the sealing key per password, group mode (section
   16-byte `salt`; cost `m` (KiB), `t`, `p`. Output: a 32-byte key. In the
   password envelope these parameters live per slot (section 13.2).
 - **Cipher:** AES-256-GCM. The 96-bit `iv` is the header `iv`. Associated data is
-  empty. `data.enc` is the GCM ciphertext with the 16-byte authentication tag
+  empty in group mode; in the password envelope it is the exact `meta.json`
+  bytes (section 13.3). `data.enc` is the GCM ciphertext with the 16-byte authentication tag
   APPENDED (the WebCrypto convention): `data.enc = ciphertext || tag`. A reader
   passes `data.enc` unchanged to a GCM implementation that expects the tag
   appended (e.g. Python `AESGCM.decrypt`); implementations that take the tag
@@ -395,9 +396,8 @@ the inner ZIP under the data key, tag appended), a readme.
   "encryption": "aes-256-gcm",
   "keys": [                          // 1..8 slots; each is password- or external-keyed
     {                                // PASSWORD slot (kind absent, or "password")
-      "id": "<string>",              // stable random id; cleartext, cosmetic,
-                                     // NOT authenticated (a locator, never a
-                                     // security input)
+      "id": "<string>",              // stable random id; cleartext, cosmetic:
+                                     // a locator, never a security input
       "kdf": {                       // per-slot Argon2id parameters (section 3)
         "algo": "argon2id",
         "salt": "<base64>", "m": 47104, "t": 3, "p": 1
@@ -408,7 +408,7 @@ the inner ZIP under the data key, tag appended), a readme.
     {                                // EXTERNAL-KEY slot (section 13.7)
       "id": "<string>",              // as above
       "kind": "external",            // discriminant; absent/"password" => password slot
-      "keyRef": "<string>",          // opaque, app-owned locator (NOT authenticated)
+      "keyRef": "<string>",          // opaque, app-owned locator
       "iv": "<base64>",              // 12 random bytes (slot wrap)
       "wrapped": "<base64>"          // AES-256-GCM(KEK, data key), tag appended (48 bytes)
     }
@@ -485,9 +485,10 @@ failure it MUST fall back to the slot path (the file may have been rotated).
   generation 3; a reader MUST refuse any other envelope generation.
 - **Bounded slots, bounded KDF.** The slot-count cap (8) and the per-slot KDF
   ceiling (section 9) MUST both hold before deriving anything.
-- **Slot ids are cosmetic.** `id` is cleartext and NOT authenticated - like
-  `app`, it exists so an application can label and manage slots. A reader
-  MUST NOT base any security decision on it.
+- **Slot ids are cosmetic.** `id` is cleartext and, until `data.enc` opens
+  under the header AAD, unverified - like `app`, it exists so an application
+  can label and manage slots. A reader MUST NOT base any security decision on
+  it.
 - **Removal is not revocation.** Whoever once held a password may have kept
   the file (or the data key). Removing a slot stops that password from
   opening FUTURE rewrites of the file; only a data-key rotation (fresh key,

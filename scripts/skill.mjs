@@ -25,6 +25,8 @@
  *   3. the plugin manifest carries the package version, because the skill
  *      documents a surface and should say which.
  *
+ * The other printed docs go through `printed.mjs`, reported here with the rest.
+ *
  * Found by writing it: `connectS3` was public and absent from llms.txt, so a
  * model reading the reference could not know the method existed. Whichever copy
  * is checked, the check is what makes the others worth trusting.
@@ -33,6 +35,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { printedProblems } from './printed.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...path) => readFileSync(join(root, ...path), 'utf8');
@@ -41,7 +44,7 @@ const skill = read('skills', 'selfstore', 'SKILL.md');
 const pkg = JSON.parse(read('package.json'));
 const plugin = JSON.parse(read('.claude-plugin', 'plugin.json'));
 
-const problems = [];
+const problems = printedProblems(root, pkg);
 
 function walk(directory) {
 	return readdirSync(directory).flatMap((entry) => {
@@ -113,7 +116,7 @@ else {
 }
 
 if (problems.length > 0) {
-	process.stderr.write('the skill and the library disagree:\n');
+	process.stderr.write('the printed docs and the library disagree:\n');
 	for (const problem of problems) process.stderr.write(`  ${problem}\n`);
 	process.exit(1);
 }

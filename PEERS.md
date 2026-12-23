@@ -65,7 +65,7 @@ and conflict values, so the app's existing "what changed" UI covers them).
 ## API
 
 ```ts
-import type { PeerSource } from 'selfstore';
+// import type { PeerSource } from 'selfstore/advanced' - its shape:
 
 // A peer is structurally a READ-ONLY subset of BackupTarget - any existing
 // target (built-in or custom) can be attached as a peer as-is; its save()
@@ -87,7 +87,7 @@ WebDAV source so a group can share read-write WITHOUT Google Drive - each
 member publishes to their own WebDAV and shares a read-only link:
 
 ```ts
-import { webdavTarget } from 'selfstore';
+import { webdavTarget } from 'selfstore/advanced';
 
 // A Nextcloud/ownCloud read-only share link (no credentials needed):
 store.attachPeer(webdavTarget.peer({ url: BOB_SHARE_URL, label: 'Bob' }), { id: 'bob' });
@@ -124,14 +124,14 @@ No shared secret at all. Each member holds an identity - an Ed25519 keypair
 manifest signed by ONE admin:
 
 ```ts
-import { generateIdentity, identityVault, signManifest, newGroupId } from 'selfstore';
+import { identityVault, signManifest, newGroupId } from 'selfstore/groups';
 
 // Each member, once per device (sealed at rest under a device key):
 const identity = await identityVault(cache.kv).loadOrCreate();
 
 // The ADMIN builds and signs the membership manifest (single-writer):
 const manifest = {
-	v: 1, group: newGroupId(), seq: 1, admin: admin.sigPub,
+	v: 1 as const, group: newGroupId(), seq: 1, admin: admin.sigPub,
 	members: [
 		{ id: 'alice', sig: alice.sigPub, enc: alice.encPub },
 		{ id: 'bob', sig: bobPublic.sig, enc: bobPublic.enc } // from bob's invite reply
