@@ -23,6 +23,8 @@ version number is not asking you to trust.
 ### Fixed
 
 - **An awaited write is no longer lost when the page closes right after it.** `put()`, `putAll()`, `remove()`, `clear()`, `putFile()`, `removeFile()` and `importBackup()` resolved at once and saved 800 ms later; a reload, a closed tab or a killed browser in between lost the edit, and the save on tab hide does not have time to finish. In Chromium, 587 of 600 awaited writes were lost that way, none now. Each edit is written to a journal in the cache before its promise resolves, sealed like the rest, replayed over the snapshot at the next start and dropped once a save holds it.
+  - **Affected: every version from 1.0.0 to 1.8.43. Update to 1.8.44.** An app that cannot update yet can `await store.flush()` after a write that must not be lost. An app on the advanced store is not covered by updating alone: call `record(change)` where it calls `schedule()`. An edit already lost this way was never written, so nothing can bring it back; data that had been saved is not affected.
+  - The WebKit engine behaves the same: 50 of 50 lost before, none of 50 now (WebKitGTK 2.52, not Safari itself).
   - An awaited write takes about 0.4 ms instead of 0.02, whatever the size of the store: load many records with one `putAll()`, not a loop of awaited `put()`. A large `putAll()` or file is written twice, once in the journal and once in the save.
   - The promise rejects when the device refuses the write (a full quota). The edit stays in memory and the next save tries again. Not awaited, that rejection stays silent.
   - A write that is not awaited can still be lost if the page closes in the same instant.
