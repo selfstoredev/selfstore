@@ -14,6 +14,8 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+## [1.8.43] - 2026-12-23
+
 ### Added
 
 - **`attachMirror(target, { password, exclude })` and `createHouseholdGroup({ exclude })`: a published copy can leave data out.** `exclude: { collections: ['secrets'], fields: { accounts: ['token'] } }` drops those collections and record fields from the copy, together with the clocks and hashes that describe them. When a member edits a record they received without a field, this side keeps its own value of it. Attached files always travel, and a copy published before is not recalled. Without `exclude`, nothing changes.
