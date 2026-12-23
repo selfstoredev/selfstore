@@ -69,6 +69,7 @@ handles.
 the message, keep a default branch: new codes arrive in minors. The one to
 handle by name is `PASSWORD_REQUIRED`, thrown BEFORE anything attaches when a
 destination holds an encrypted backup - prompt, then retry with `{ password }`.
+A wrong password throws `DECRYPT_FAILED`, just as early: prompt again.
 
 **5. Handle all four connect outcomes.** `connectDrive` / `connectFile` /
 `connectWebdav` / `connectS3` resolve to `'merged'` (both sides folded, nothing

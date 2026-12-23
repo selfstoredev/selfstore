@@ -43,7 +43,8 @@ switch (outcome) {
 
 If the destination holds an ENCRYPTED backup and you passed no password, the
 call throws `PASSWORD_REQUIRED` before touching anything: prompt, then retry
-with `connectDrive(auth, { password })`.
+with `connectDrive(auth, { password })`. A wrong password throws `DECRYPT_FAILED`,
+also before touching anything: prompt again.
 
 Google's consent is a popup, and a browser only opens it inside the activation
 of a click. On a cold first click the Identity Services script is still

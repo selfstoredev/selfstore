@@ -60,7 +60,9 @@ happened:
 | `'manual'` | No File System Access here. Offer `downloadBackup()` instead. |
 
 If the destination holds an encrypted backup and no password was given, the call throws
-`PASSWORD_REQUIRED` BEFORE touching anything, so you can prompt and retry.
+`PASSWORD_REQUIRED` BEFORE touching anything, so you can prompt and retry. A wrong
+password throws `DECRYPT_FAILED`, just as early. A password given for a backup that is
+not encrypted throws `UNEXPECTEDLY_UNENCRYPTED`: connect without it, then call `protect()`.
 
 ### Packaging as a desktop app
 
@@ -359,6 +361,11 @@ detection hashes content with 32-bit FNV-1a, so a collision (~2^-32 per edit)
 would miss an edit. If you cannot afford to lose a concurrent edit, keep a real
 CRDT document (Yjs/Automerge) and let the store carry it, as "Files" above
 shows with `examples/yjs-document.ts`.
+
+Two devices can save to the same destination at the same moment. The later write
+then replaces the file, which misses the earlier device's edit for a while. That
+device still holds the edit: its next save or sync sees that the file moved,
+merges both sides and writes the result back.
 
 ## Sharing between people with peers
 

@@ -237,6 +237,80 @@ describe('selfstore() - the simple store', () => {
 		expect(b.get('todos', 'a1')?.text).toBe('secret');
 	});
 
+	it('connectTarget: a wrong password fails BEFORE attaching, and a retry works', async () => {
+		const { store: a } = await makeStore();
+		await a.put('todos', { id: 'a1', text: 'secret' });
+		const t = fakeTarget();
+		await a.connectTarget(t.target, { password: 'horse-battery' });
+
+		const { store: b } = await makeStore();
+		await b.put('todos', { id: 'b1', text: 'mine' });
+		const before = t.blob();
+		await expect(b.connectTarget(t.target, { password: 'wrong' })).rejects.toMatchObject({
+			code: 'DECRYPT_FAILED'
+		});
+		expect(b.state.targetKind).toBe('device');
+		expect(b.state.locked).toBe(false);
+		expect(t.blob()).toBe(before);
+
+		expect(await b.connectTarget(t.target, { password: 'horse-battery' })).toBe('merged');
+		expect(b.all('todos')).toHaveLength(2);
+	});
+
+	it('connectTarget: a password for a plain backup fails BEFORE attaching', async () => {
+		const { store: a } = await makeStore();
+		await a.put('todos', { id: 'a1', text: 'plain' });
+		const t = fakeTarget();
+		await a.connectTarget(t.target);
+
+		const { store: b } = await makeStore();
+		await expect(b.connectTarget(t.target, { password: 'horse-battery' })).rejects.toMatchObject({
+			code: 'UNEXPECTEDLY_UNENCRYPTED'
+		});
+		expect(b.state.targetKind).toBe('device');
+	});
+
+	it('two devices saving at the same moment: the next sync brings both edits back', async () => {
+		const t = fakeTarget();
+		const { store: a } = await makeStore();
+		const { store: b } = await makeStore();
+		await a.connectTarget(t.target);
+		await b.connectTarget(t.target);
+
+		// Hold every upload until both devices have checked the remote and started
+		// theirs, so neither can see the other's.
+		const { save } = t.target;
+		let started = 0;
+		let release = (): void => {};
+		const bothStarted = new Promise<void>((resolve) => (release = resolve));
+		t.target.save = async (blob) => {
+			if (++started === 2) release();
+			await bothStarted;
+			return save(blob);
+		};
+		await a.put('todos', { id: 'a1', text: 'from a' });
+		await b.put('todos', { id: 'b1', text: 'from b' });
+		await Promise.all([a.flush(), b.flush()]);
+		t.target.save = save;
+
+		const inFile = async (): Promise<string[]> => {
+			const { store: reader } = await makeStore();
+			await reader.connectTarget(t.target);
+			return reader
+				.all('todos')
+				.map((r) => r.id)
+				.sort();
+		};
+		expect(await inFile()).toHaveLength(1); // the later write replaced the earlier
+
+		await a.sync();
+		await b.sync();
+		await a.sync();
+		expect(await inFile()).toEqual(['a1', 'b1']);
+		expect(a.all('todos')).toHaveLength(2);
+		expect(b.all('todos')).toHaveLength(2);
+	});
+
 	it('protect() encrypts the portable backup; unprotect() reverses it', async () => {
 		const { store } = await makeStore();
 		const t = fakeTarget();
