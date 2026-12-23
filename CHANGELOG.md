@@ -14,6 +14,8 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+## [1.8.44] - 2026-12-23
+
 ### Added
 
 - **`store.record(change)` on the advanced store.** `schedule()`, plus the change itself written to the device at once; the promise resolves when it is there. For an app that owns its data and wants the same guarantee as `put()`. `LocalCache` gains an optional `journal`, which a custom cache may leave out: its edits then wait for the debounced save, as before.
