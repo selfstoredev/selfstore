@@ -196,7 +196,9 @@ export interface SimpleStore<
 	// --- Where it lives ----------------------------------------------------
 	/** Connect Google Drive as the durable home. An existing backup there is
 	 *  MERGED with this device (multi-device); an encrypted one needs its
-	 *  password up front (PASSWORD_REQUIRED is thrown before anything changes). */
+	 *  password up front. PASSWORD_REQUIRED, DECRYPT_FAILED (wrong password) and
+	 *  UNEXPECTEDLY_UNENCRYPTED (a password for a plain backup) are all thrown
+	 *  before anything changes. Same rule for every connect below. */
 	connectDrive(auth: DriveAuth, opts?: { password?: string }): Promise<ConnectOutcome>;
 	/** Connect a disk file (File System Access; falls back to manual download). */
 	connectFile(opts?: { password?: string }): Promise<ConnectOutcome>;
@@ -609,7 +611,7 @@ export async function selfstore<
 		target: BackupTarget,
 		opts: { password?: string } = {}
 	): Promise<ConnectOutcome> {
-		const info = await store.inspectTarget(target);
+		const info = await store.inspectTarget(target, opts);
 		if (info.hasBackup) {
 			// Another app's backup is refused BEFORE the password question: asking
 			// first teaches the user their password "does not work" on a file that
@@ -626,6 +628,12 @@ export async function selfstore<
 				throw new SelfstoreError(
 					'PASSWORD_REQUIRED',
 					'This destination holds an encrypted backup: pass its password to connect.'
+				);
+			}
+			if (!info.encrypted && opts.password) {
+				throw new SelfstoreError(
+					'UNEXPECTEDLY_UNENCRYPTED',
+					'This destination holds an unencrypted backup: connect without a password, then protect() it.'
 				);
 			}
 			await store.attachTarget(target, { password: opts.password ?? null, strategy: 'merge' });

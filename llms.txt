@@ -217,7 +217,9 @@ downloadBackup()):
 
 If the destination holds an ENCRYPTED backup and no password option was given,
 connect* throws PASSWORD_REQUIRED BEFORE attaching or changing anything:
-prompt the user and retry with { password }.
+prompt the user and retry with { password }. A wrong password throws
+DECRYPT_FAILED just as early; a password for a backup that is not encrypted
+throws UNEXPECTEDLY_UNENCRYPTED (connect without it, then protect()).
 
 Protection and portable backups:
 

@@ -264,9 +264,11 @@ export interface LocalStore {
 
 	/** Inspect a target for an existing backup, without changing any state.
 	 *  `app` is the id the backup's header claims wrote it - null when there is
-	 *  no backup or the header does not say. */
+	 *  no backup or the header does not say. With `password`, an encrypted
+	 *  backup is also opened with it: a wrong one throws DECRYPT_FAILED. */
 	inspectTarget(
-		target: BackupTarget
+		target: BackupTarget,
+		opts?: { password?: string }
 	): Promise<{ hasBackup: boolean; date: string | null; encrypted: boolean; app: string | null }>;
 	/** Attach a durable home. `strategy` reconciles with what is already on the
 	 *  target: 'merge' (default, multi-device), 'replace-local' (load the
@@ -2532,7 +2534,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			});
 		},
 
-		async inspectTarget(target) {
+		async inspectTarget(target, inspectOpts) {
 			// A read that fails is not a destination that is empty. Swallowing the
 			// difference let a transient failure (offline, a cold start, an expired
 			// token) read as "no backup", and the connect that followed could
@@ -2558,10 +2560,16 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			}
 			prefetched = { target, blob, marker, at: Date.now() };
 			const header = await inspect(blob);
+			const isEncrypted = header.encryption !== 'none';
+			// Another app's backup is reported as such, never as a wrong password.
+			const ours = (header.app ?? app) === app;
+			if (isEncrypted && ours && inspectOpts?.password) {
+				await readBoxWithSync(await asBytes(blob), inspectOpts.password);
+			}
 			return {
 				hasBackup: true,
 				date: header.createdAt ?? null,
-				encrypted: header.encryption !== 'none',
+				encrypted: isEncrypted,
 				// Required by the format since generation 1, but a hand-made file may
 				// omit it: absent reads as "cannot tell", never as an accusation.
 				app: header.app ?? null
