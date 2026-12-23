@@ -65,9 +65,9 @@ export async function run() {
 
 	// 4. From here it is a normal selfstore app.
 	const outcome = await store.connectFile(); // or connectDrive / connectWebdav / connectS3
-	// protect() needs a connected destination: a closed picker ('cancelled') or a
-	// browser without one ('manual') leaves the document on this device alone.
-	if (outcome === 'started' || outcome === 'merged') {
+	// protect() needs a connected destination: a closed picker ('cancelled') leaves
+	// the document on this device alone.
+	if (outcome !== 'cancelled') {
 		await store.protect('a passphrase the user chose');
 	}
 

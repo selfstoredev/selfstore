@@ -60,8 +60,9 @@ preloadGoogleIdentity(); // contacts accounts.google.com, so call it only there
 ## 3. Encrypt end to end, and hand the user a real backup
 
 `protect()` encrypts the connected destination, so connect one first (recipe 2).
-With none - or after a connect that answered `'cancelled'` or `'manual'` - it
-throws `NOT_CONNECTED`. Until it is called, the destination and the downloaded
+With none, or after a connect that answered `'cancelled'`, it throws
+`NOT_CONNECTED`. After `'manual'` it encrypts every downloaded copy, and a reload
+asks for the password (`unlock()`) before the next export. Until it is called, the destination and the downloaded
 file are plain ZIPs; `connectDrive(auth, { password })` encrypts a new
 destination from its first write.
 

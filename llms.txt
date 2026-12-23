@@ -230,8 +230,9 @@ DECRYPT_FAILED just as early; a password for a backup that is not encrypted
 throws UNEXPECTEDLY_UNENCRYPTED (connect without it, then protect()).
 
 Protection and portable backups. protect() needs a connected destination: with
-none ('cancelled' and 'manual' included) it throws NOT_CONNECTED. Until a
-password is set, the destination and the downloaded file are PLAIN ZIPs:
+none ('cancelled' included) it throws NOT_CONNECTED. 'manual' counts as one: the
+password encrypts every downloaded copy, and a reload asks for it (unlock())
+before the next export. Until a password is set, the destination and the downloaded file are PLAIN ZIPs:
 
     await store.protect(password);    // e2e-encrypt everything leaving the device
     await store.unprotect();

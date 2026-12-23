@@ -45,7 +45,7 @@ const outcome = await store.connectDrive(gisDriveAuth({ clientId })); // Google 
 
 // End-to-end encryption of everything that leaves the device. It needs the
 // connected destination: without one, protect() throws NOT_CONNECTED.
-if (outcome === 'started' || outcome === 'merged') {
+if (outcome !== 'cancelled') {
   await store.protect('a passphrase the user chose');
 }
 
@@ -67,7 +67,7 @@ happened:
 | `'merged'` | The destination already held data. Both sides were folded together, nothing lost. |
 | `'started'` | The destination was empty. This device's data now lives there. |
 | `'cancelled'` | The user closed the picker. |
-| `'manual'` | No File System Access here. Offer `downloadBackup()` instead. |
+| `'manual'` | No File System Access here. Offer `downloadBackup()` instead; the password given to `connectFile()` or `protect()` encrypts it. |
 
 If the destination holds an encrypted backup and no password was given, the call throws
 `PASSWORD_REQUIRED` BEFORE touching anything, so you can prompt and retry. A wrong

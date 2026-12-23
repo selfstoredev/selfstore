@@ -16,6 +16,11 @@ version number is not asking you to trust.
 
 ### Fixed
 
+- **A browser with no file picker no longer drops the backup password.** There, `connectFile({ password })` answered `'manual'` and forgot the password without a word: `exportBackup()` and `downloadBackup()` then wrote a **readable** file, `protect()` threw `NOT_CONNECTED`, and with `requireEncryption` every export failed. `connectFlow` lost the host's `password` the same way. The password now encrypts every downloaded copy, `protect()` and `unprotect()` work in that mode, and after a reload the status asks for `unlock()` before the next export; a wrong password is refused.
+  - **Affected: Firefox, Safari and every other browser without File System Access, in every version up to 1.8.44.** A file downloaded there after a connect with a password may be readable: open it without one to check, export again, and delete the old copy.
+  - Connecting again without a password keeps the one already set; `unprotect()` removes it.
+- **The download mode no longer says "saved" when no file holds the data.** Connecting with data already there, or reloading with edits not exported, showed the saved status. It now shows `pending-download` until a copy is written.
+- **Connecting no longer hangs on Firefox's storage question.** Every connect waited for the answer to "store data in persistent storage"; left open, it never resolved. The question is still asked.
 - **The printed examples run as printed.** Wrong or missing imports in the README, `PEERS.md` and the skill, a label key that does not exist (`status.synced` is `status.saved`), an attribute `<selfstore-gate>` ignores (`recommended` is a property there), and a Drive target attached without checking for a cancelled consent.
 - **The docs say that `protect()` needs a connected destination**, and that without a password a destination receives a plain ZIP. The README claimed the cloud only ever sees encrypted bytes.
 - **`llms.txt` names `selfstore/passkey`** and no longer says the header of an encrypted backup is unauthenticated: changing it makes the file fail to open. `SPEC.md` said the same of slot ids, and section 7 gave empty associated data where the password envelope uses the `meta.json` bytes; the format is unchanged.
