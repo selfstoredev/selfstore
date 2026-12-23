@@ -159,7 +159,9 @@ collaborative editing (use a CRDT library), or Node-side storage.
     await store.put('todos', { id: crypto.randomUUID(), text: 'ship it' });
     store.all('todos');                 // readonly array
     store.get('todos', id);             // one record or undefined
-    await store.putAll('todos', many);  // one debounced save
+    await store.putAll('todos', many);  // one write; prefer it to a loop of put()
+    // Awaited, every write is on this device: a reload right after keeps it. It
+    // does not wait for the destination, and rejects if the device refuses it.
     await store.remove('todos', id);    // propagates to other devices
     await store.clear('todos');
     store.onChange(render);             // local writes AND external merges; returns unsubscribe
@@ -314,6 +316,8 @@ is exactly one of three shapes - plain (format 1), group (format 2), envelope
 
 Store methods:
 - schedule() debounced save; flush() save now (call on tab hide/pagehide).
+- record({ collections?: { [name]: { put?, remove? } }, files?: { put?, remove? } })
+  schedule() plus the change written at once: resolves when the device holds it.
 - syncNow() -> converge on a user gesture; syncIfStale(source) cheap stat-gated
   converge (call on focus/online/interval). source: 'focus'|'online'|'interval'|...
 - attachTarget(target, { password?, strategy?, keepSession?, wipe? }) connect a

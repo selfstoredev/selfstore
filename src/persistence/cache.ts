@@ -11,6 +11,7 @@ import { openDB, type IDBPDatabase } from 'idb';
 import { seal, unseal, isEnvelope, newDeviceKey, type EncEnvelope } from './cache-crypto';
 import { SelfstoreError } from '../selfstore/errors';
 import type { CacheKdf } from './cache-lock';
+import { decodeBatch, encodeBatch, type CacheJournal, type JournalBatch } from './journal';
 
 /** A binary attachment kept as a real Blob. */
 export interface CachedFile {
@@ -35,6 +36,9 @@ export interface LocalCache {
 	 *  invitation capability. A locked cache rejects it with PASSWORD_REQUIRED
 	 *  until unlock(). Optional: a cache with nothing at rest has no need of it. */
 	readonly sealedKv?: KV;
+	/** Where edits are written at once, ahead of the next snapshot. Optional:
+	 *  without it an edit is on the device only once the debounced save ran. */
+	readonly journal?: CacheJournal;
 	/** Load the persisted collections + files, or null if nothing was ever saved. */
 	load(): Promise<{ collections: Record<string, unknown[]>; files: CachedFile[] } | null>;
 	/** Overwrite the collections snapshot (small; written on every change). */
@@ -88,12 +92,24 @@ export function isLockableCache(cache: LocalCache): cache is LockableCache {
 export function memoryCache(): LocalCache {
 	const kvMap = new Map<string, unknown>();
 	const sealedMap = new Map<string, unknown>();
+	const journalMap = new Map<string, JournalBatch>();
 	let collections: Record<string, unknown[]> | undefined;
 	const files = new Map<string, CachedFile>();
 	return {
 		kv: mapKv(kvMap),
 		// Nothing is at rest, so "sealed" is a separate space, not a cipher.
 		sealedKv: mapKv(sealedMap),
+		journal: {
+			async append(key, batch) {
+				journalMap.set(key, batch);
+			},
+			async read() {
+				return [...journalMap].map(([key, batch]) => ({ key, batch: structuredClone(batch) }));
+			},
+			async drop(keys = [...journalMap.keys()]) {
+				for (const key of keys) journalMap.delete(key);
+			}
+		},
 		async load() {
 			if (collections === undefined) return null;
 			// Clone both ways: a returned reference must never alias internal state.
@@ -109,6 +125,7 @@ export function memoryCache(): LocalCache {
 		async clear() {
 			kvMap.clear();
 			sealedMap.clear();
+			journalMap.clear();
 			collections = undefined;
 			files.clear();
 		}
@@ -148,6 +165,9 @@ const DEVICE_KEY = '__deviceKey';
 const CACHE_KDF = '__cacheKdf';
 /** The sealed kv space lives in the same object store, under its own prefix. */
 const SEALED_PREFIX = 's:';
+/** So does the journal: a new object store would raise the database version,
+ *  and a version of the library that does not know it could no longer open it. */
+const JOURNAL_PREFIX = 'j:';
 
 /** The default browser cache. `name` scopes the database to one app, so two
  *  apps on the same origin never collide. */
@@ -291,6 +311,42 @@ export function indexedDbCache(name: string, opts?: { lock?: boolean }): LocalCa
 		}
 	};
 
+	const journalKeys = async (d: IDBPDatabase): Promise<string[]> =>
+		(await d.getAllKeys('kv', IDBKeyRange.bound(JOURNAL_PREFIX, `${JOURNAL_PREFIX}\uffff`))).map(
+			String
+		);
+
+	const journal: CacheJournal = {
+		async append(k, batch) {
+			const env = await seal(await key(), encodeBatch(batch));
+			await withDb((d) => d.put('kv', env, `${JOURNAL_PREFIX}${k}`));
+		},
+		async read() {
+			return withDb(async (d) => {
+				const out: { key: string; batch: JournalBatch | null }[] = [];
+				for (const k of await journalKeys(d)) {
+					const raw: unknown = await d.get('kv', k);
+					// A damaged record costs its own edits, never the start.
+					const batch = isEnvelope(raw)
+						? await unseal(await key(), raw)
+								.then(decodeBatch)
+								.catch(() => null)
+						: null;
+					out.push({ key: k.slice(JOURNAL_PREFIX.length), batch });
+				}
+				return out;
+			});
+		},
+		async drop(keys) {
+			await withDb(async (d) => {
+				const doomed = keys ? keys.map((k) => `${JOURNAL_PREFIX}${k}`) : await journalKeys(d);
+				const tx = d.transaction('kv', 'readwrite');
+				for (const k of doomed) void tx.store.delete(k);
+				await tx.done;
+			});
+		}
+	};
+
 	// What this session last loaded or wrote under each id: the Blob, and the
 	// name and type sealed beside it. The store keeps one Blob per body, so the
 	// same bytes renamed or retyped arrive as the same Blob: compared on the Blob
@@ -311,6 +367,7 @@ export function indexedDbCache(name: string, opts?: { lock?: boolean }): LocalCa
 	const base: LocalCache = {
 		kv,
 		sealedKv,
+		journal,
 
 		async load() {
 			return withDb(async (d) => {
@@ -424,8 +481,8 @@ export function indexedDbCache(name: string, opts?: { lock?: boolean }): LocalCa
 					? await seal(next, await unseal(previous, rawCollections))
 					: null;
 				const files = await resealFiles(d, previous, next);
-				// The sealed kv space follows the same key: a share key left under the
-				// old secret would survive the change the user just made.
+				// The sealed kv space and the journal follow the same key: a share key
+				// left under the old secret would survive the change just made.
 				const sealedRecords = await resealSealedKv(d, previous, next);
 
 				// One transaction, so the salt and every record it governs land together.
@@ -503,7 +560,7 @@ async function resealSealedKv(
 ): Promise<{ id: IDBValidKey; rec: EncEnvelope }[]> {
 	const records: { id: IDBValidKey; rec: EncEnvelope }[] = [];
 	for (const kvKey of await d.getAllKeys('kv')) {
-		if (typeof kvKey !== 'string' || !kvKey.startsWith(SEALED_PREFIX)) continue;
+		if (typeof kvKey !== 'string' || !/^[sj]:/.test(kvKey)) continue;
 		const v = await d.get('kv', kvKey);
 		if (!isEnvelope(v)) continue;
 		records.push({ id: kvKey, rec: await seal(next, await unseal(previous, v)) });

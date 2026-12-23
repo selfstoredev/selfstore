@@ -28,6 +28,7 @@ export {
 	type PeerState,
 	type MirrorState,
 	type MirrorExclusion,
+	type StoreChange,
 	type ReplicaState,
 	type StoreGroupConfig
 } from '../persistence/store';
@@ -42,6 +43,7 @@ export {
 	type CachedFile,
 	type KV
 } from '../persistence/cache';
+export type { CacheJournal, JournalBatch } from '../persistence/journal';
 
 // --- Headless status: map store state to your UI copy ---
 export {
