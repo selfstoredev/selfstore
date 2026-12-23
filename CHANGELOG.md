@@ -14,6 +14,8 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+## [1.8.45] - 2026-12-23
+
 ### Fixed
 
 - **A browser with no file picker no longer drops the backup password.** There, `connectFile({ password })` answered `'manual'` and forgot the password without a word: `exportBackup()` and `downloadBackup()` then wrote a **readable** file, `protect()` threw `NOT_CONNECTED`, and with `requireEncryption` every export failed. `connectFlow` lost the host's `password` the same way. The password now encrypts every downloaded copy, `protect()` and `unprotect()` work in that mode, and after a reload the status asks for `unlock()` before the next export; a wrong password is refused.
