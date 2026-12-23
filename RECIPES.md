@@ -104,7 +104,8 @@ const file = await pickFile(); // an <input type=file> File/Blob
 const meta = await restore(file).meta();
 if (meta.app !== 'todo-app') warn(`This backup is from "${meta.app}".`);
 
-// Replace this store's data with the file (removals propagate like edits):
+// Replace this store's data with the file (removals propagate like edits).
+// Add `apps: []` to accept this app's own backups only, or list other names.
 await store.importBackup(file, {
   password: (await restore(file).isEncrypted()) ? await promptPassword() : undefined
 });
@@ -352,6 +353,17 @@ store.attachPeer(bobCopySource, { id: 'bob', password: shareKey }); // his
 A keyed peer refuses a plaintext blob in its place (per-peer substitution
 guard), and the mirror's envelope is minted once, so publishing costs no
 KDF pass. Like peers, mirrors are not persisted: re-attach at boot.
+
+A mirror carries everything by default. Leave out what must stay on this side,
+and attach the mirror before the peers, so their edits keep your own value of an
+excluded field:
+
+```ts
+store.attachMirror(myCopyTarget, {
+  password: shareKey,
+  exclude: { collections: ['secrets'], fields: { accounts: ['token'] } }
+});
+```
 
 ## 12. Passwordless group: per-member keys, no shared secret (experimental)
 

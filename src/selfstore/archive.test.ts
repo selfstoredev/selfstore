@@ -163,4 +163,23 @@ describe('the manifest generation', () => {
 			files: []
 		});
 	});
+
+	it('counts what an entry really holds, not the size it declares', async () => {
+		const bytes = await zip({ big: new Uint8Array(4096) }, 0);
+		const view = new DataView(bytes.buffer, bytes.byteOffset);
+		const directory = view.getUint32(bytes.length - 6, true);
+		view.setUint32(directory + 24, 1, true);
+		await expect(unzip(bytes, 1024)).rejects.toMatchObject({ code: 'TOO_LARGE' });
+		await expect(unzip(bytes, 8192, 1024)).rejects.toMatchObject({ code: 'TOO_LARGE' });
+	});
+
+	it('gives a file listed without a name or a type the defaults putFile gives', () => {
+		const entries = buildEntries({
+			collections: {},
+			files: [{ id: 'a', bytes: new Uint8Array([1]) } as Snapshot['files'][number]]
+		});
+		expect(entriesToSnapshot(entries).files).toEqual([
+			{ id: 'a', name: 'a', mime: 'application/octet-stream', bytes: new Uint8Array([1]) }
+		]);
+	});
 });

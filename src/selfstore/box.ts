@@ -216,6 +216,11 @@ export async function writeBox(
 
 /** Read the cleartext metadata (app, date, whether encrypted) without decrypting. */
 export async function readBoxMeta(bytes: Uint8Array): Promise<Header> {
+	return metaOf(await openContainer(bytes));
+}
+
+/** The one way into a container, so inspecting and reading a file always agree. */
+async function openContainer(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
 	if (!startsWith(bytes, ZIP_MAGIC)) {
 		throw new SelfstoreError(
 			'BAD_FORMAT',
@@ -223,7 +228,7 @@ export async function readBoxMeta(bytes: Uint8Array): Promise<Header> {
 				'backup().toBlob() / exportSnapshot(), not a decoded object.'
 		);
 	}
-	return metaOf(await unzip(bytes));
+	return unzip(bytes);
 }
 
 /**
@@ -277,7 +282,7 @@ export async function readBoxWithSync(
 	envelope?: BoxEnvelope;
 	format: number;
 }> {
-	const entries = await unzip(bytes);
+	const entries = await openContainer(bytes);
 	const meta = metaOf(entries);
 	const format = meta.format ?? BOX_FORMAT_PLAIN;
 	if (

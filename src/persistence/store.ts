@@ -54,6 +54,9 @@ import {
 import { deriveStatus, type StatusDescriptor } from './status';
 import { isReservedStoreMode, type BackupTarget, type PeerSource } from './target';
 import type { LocalCache, CachedFile } from './cache';
+import { withhold, restoreWithheld, type MirrorExclusion } from './mirror-exclusion';
+
+export type { MirrorExclusion } from './mirror-exclusion';
 
 export type Mode = 'persistent' | 'ephemeral';
 /** Any BackupTarget kind, or a reserved store mode ('device', 'file-manual').
@@ -269,7 +272,14 @@ export interface LocalStore {
 	inspectTarget(
 		target: BackupTarget,
 		opts?: { password?: string }
-	): Promise<{ hasBackup: boolean; date: string | null; encrypted: boolean; app: string | null }>;
+	): Promise<{
+		hasBackup: boolean;
+		date: string | null;
+		encrypted: boolean;
+		app: string | null;
+		/** Set when a file is there with zero bytes: just created, or not synced yet. */
+		emptyFile?: true;
+	}>;
 	/** Attach a durable home. `strategy` reconciles with what is already on the
 	 *  target: 'merge' (default, multi-device), 'replace-local' (load the
 	 *  target into the app) or 'replace-remote' (overwrite the target).
@@ -314,8 +324,17 @@ export interface LocalStore {
 	 *  that is the point: your file stays yours, the copy others read travels
 	 *  under the share key. The envelope is minted once (no KDF per publish);
 	 *  mirror problems land on `state.mirrors` and never gate the store. Not
-	 *  persisted: re-attach at boot. Resolves to the mirror id. */
-	attachMirror(target: BackupTarget, opts: { password: string; id?: string }): string;
+	 *  persisted: re-attach at boot. Resolves to the mirror id.
+	 *
+	 *  `exclude` names collections and record fields the copy never carries -
+	 *  a token kept in the data would otherwise reach every reader. Attached
+	 *  files always travel, and a copy published before is not recalled. Attach
+	 *  the mirror before the peers that read it: their edits then keep this
+	 *  side's value of an excluded field. */
+	attachMirror(
+		target: BackupTarget,
+		opts: { password: string; id?: string; exclude?: MirrorExclusion }
+	): string;
 	/** Detach a mirror locally (the published copy stays where it is). */
 	detachMirror(id: string): void;
 	/** Attach a secondary synced copy: after every save or converge that moved
@@ -497,6 +516,11 @@ function bootDeadline<T>(work: Promise<T>, what: string, ms = BOOT_NET_MS): Prom
 	});
 }
 
+/** The durable copy could not be downloaded: its content is unknown. */
+class Unread {
+	constructor(readonly cause: unknown) {}
+}
+
 // Focus events can burst; skip repeat staleness checks inside this window.
 const STALE_CHECK_MS = 20_000;
 
@@ -594,6 +618,12 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	// skip pulls when nothing moved, and converge before a push would overwrite
 	// another replica's write.
 	let remoteVersion: string | null = null;
+	// The attached home has not been read yet, so what it holds is unknown and
+	// nothing may be written over it. Cleared by a read or a deliberate replace.
+	let remoteUnread = false;
+	// The attach guard could not read which app wrote this home: the first read
+	// that succeeds checks it. Never set on a restored home, attached long ago.
+	let writerUnchecked = false;
 	let journal: SyncJournalEntry[] = [];
 	let lastSync: SyncJournalEntry | null = null;
 	// The meta as of the last converge: lets detectConflicts tell a concurrent
@@ -631,16 +661,21 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	const PREFETCH_TTL_MS = 60_000;
 
 	/** The app id named by the destination's current backup, or null when there
-	 *  is no backup or its header cannot be read. Never throws: this feeds the
+	 *  is no backup or its header cannot be read, undefined when the download
+	 *  itself failed. Never throws: this feeds the
 	 *  foreign-backup guard, and "cannot tell" must not block anything that
 	 *  worked before the guard existed. Reuses the connect journey's prefetched
 	 *  download when it is for the same target (without consuming it), so the
 	 *  guard usually costs no extra fetch. A stale prefetch is still good here:
 	 *  a file's owning app does not change between two writes of that same app. */
-	async function remoteAppOf(target: BackupTarget): Promise<string | null> {
+	async function remoteAppOf(target: BackupTarget): Promise<string | null | undefined> {
+		let blob: Blob | null;
 		try {
-			const blob =
-				prefetched && prefetched.target === target ? prefetched.blob : await target.load();
+			blob = prefetched && prefetched.target === target ? prefetched.blob : await target.load();
+		} catch {
+			return undefined;
+		}
+		try {
 			if (!blob || blob.size === 0) return null;
 			return (await inspect(blob)).app ?? null;
 		} catch {
@@ -681,6 +716,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		id: string;
 		target: BackupTarget;
 		password: string;
+		exclude: MirrorExclusion;
 		envelope: BoxEnvelope | null;
 		label: string;
 		lastPublishAt: number | null;
@@ -790,6 +826,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		// provider after a detach: only the latest attempt may install its answer.
 		if (!t || durable || targetKind !== kind || attempt !== restoreAttempt) return false;
 		durable = t;
+		remoteUnread = remoteVersion === null;
 		label = t.label;
 		if (!(await stalledAsFalse(bootDeadline(t.isReady(), 'destination check')))) {
 			notify();
@@ -1046,9 +1083,10 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 					const dataKey = crypto.getRandomValues(new Uint8Array(32));
 					m.envelope = { dataKey, slots: [await mintSlot(m.password, dataKey)] };
 				}
-				const sidecar: Bookkeeping = { schemaVersion: version, meta };
+				const copy = withhold({ collections: snap.collections, meta }, m.exclude);
+				const sidecar: Bookkeeping = { schemaVersion: version, meta: copy.meta };
 				const bytes = await writeBox(
-					{ collections: snap.collections, files: snap.files },
+					{ collections: copy.collections, files: snap.files },
 					{ app, appVersion, schemaVersion: version, envelope: m.envelope, readme },
 					sidecar
 				);
@@ -1366,6 +1404,14 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		return durable?.stat ? durable.stat() : null;
 	}
 
+	/** Whether the home must be read before it is overwritten: never read yet,
+	 *  moved since, or no longer able to say (a marker it used to give). */
+	function mustReadFirst(seen: string | null): boolean {
+		if (remoteUnread) return true;
+		if (remoteVersion === null) return false;
+		return seen === null ? !!durable?.stat : seen !== remoteVersion;
+	}
+
 	/** Before a switch that replaces local data: push the pending edit to the
 	 *  home being left, and throw TARGET_WRITE_FAILED when it could not get
 	 *  there - the switch would otherwise overwrite the only copy of it. */
@@ -1446,7 +1492,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				`${where}(): cannot tell whether the destination moved; try again online.`
 			);
 		}
-		if (seen === null || remoteVersion === null || seen === remoteVersion) return;
+		if (!mustReadFirst(seen)) return;
 		const pulled = await pullRemoteIntoLocal('push', seen);
 		if (locked() || needsAttention) {
 			throw new SelfstoreError(
@@ -1454,7 +1500,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				`${where}(): the pre-rewrite converge needs attention; resolve it first.`
 			);
 		}
-		if (pulled === 'unreachable') {
+		if (pulled instanceof Unread) {
 			throw new SelfstoreError(
 				'TARGET_WRITE_FAILED',
 				`${where}(): the destination is unreachable; try again online.`
@@ -1522,7 +1568,8 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		unsent = true;
 	}
 
-	async function pushDurable(source: SyncSource = 'push'): Promise<boolean> {
+	/** `failed` is the read this same round already tried: not tried twice. */
+	async function pushDurable(source: SyncSource = 'push', failed?: Unread): Promise<boolean> {
 		if (!durable || locked() || needsAttention) return false;
 		try {
 			// isReady() rethrows a genuine auth loss and returns false only for a
@@ -1538,13 +1585,10 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			// push would hide its changes from every replica until its next pull. A
 			// stat that fails throws into the transient branch below: the push waits.
 			const seen = await statBeforeOverwrite();
-			if (seen !== null && remoteVersion !== null && seen !== remoteVersion) {
-				const pulled = await pullRemoteIntoLocal(source, seen);
+			if (mustReadFirst(seen)) {
+				const pulled = failed ?? (await pullRemoteIntoLocal(source, seen));
 				if (locked() || needsAttention) return false; // the pull hit a lock: never clobber
-				if (pulled === 'unreachable') {
-					deferPush();
-					return false;
-				}
+				if (pulled instanceof Unread) throw pulled.cause;
 			}
 			// Skip the upload when the remote already holds this exact content: a
 			// converge that only adopted the remote, or a reactive re-save, would
@@ -1837,17 +1881,29 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		return recordJournal(delta, source, conflicts);
 	}
 
+	/** Raises the gate on another app's backup; an unreadable header accuses no
+	 *  one. See writerUnchecked. */
+	async function isForeign(remote: Blob): Promise<boolean> {
+		const wroteIt = await inspect(remote).then(
+			(h) => h.app,
+			() => undefined
+		);
+		if (!wroteIt || wroteIt === app) return false;
+		raiseGate('FOREIGN_BACKUP', `The destination holds a backup written by app "${wroteIt}".`);
+		return true;
+	}
+
 	/** Load + decode + converge only (no push back). `seen` is the remote marker
 	 *  stat'ed before the load: a write landing mid-load still reads as stale on
 	 *  the next check instead of being marked seen-but-unmerged. Resolves to the
 	 *  journal entry, 'locked' (missing/wrong password, a refused plaintext swap,
-	 *  or a newer-schema remote - the caller must not push), 'unreachable' when
-	 *  the download failed (the remote content is unknown, so a push must wait),
-	 *  or null when nothing changed. */
+	 *  or a newer-schema remote - the caller must not push), Unread when the
+	 *  download failed (the remote content is unknown, so a push must wait), or
+	 *  null when nothing changed. */
 	async function pullRemoteIntoLocal(
 		source: SyncSource,
 		seen?: string | null
-	): Promise<SyncJournalEntry | 'locked' | 'unreachable' | null> {
+	): Promise<SyncJournalEntry | 'locked' | Unread | null> {
 		if (!durable) return null;
 		const marker = seen === undefined ? await statRemote() : seen;
 		let remote: Blob | null;
@@ -1860,13 +1916,19 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			// Offline or transient: keep local. Not "nothing there": a push now would
 			// replace a remote this device never merged.
 			logger.warn('[selfstore] download of the durable copy failed', e);
-			return 'unreachable';
+			return new Unread(e);
 		}
-		if (!remote) return null;
+		if (!remote) {
+			remoteUnread = false;
+			return null;
+		}
+		if (writerUnchecked && (await isForeign(remote))) return 'locked';
+		writerUnchecked = false;
 		const decoded = await importLocked(remote);
 		if (decoded === 'locked') return 'locked';
 		const entry = await convergeRemote(decoded.snapshot, decoded.sidecar, source);
 		if (needsAttention) return 'locked'; // newer schema: never mark seen, never push
+		remoteUnread = false;
 		await setRemoteVersion(marker);
 		return entry;
 	}
@@ -1970,7 +2032,11 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				// Stamp first, as everywhere: an in-flight edit keeps its (latest) clock.
 				meta = stamp(meta, local.collections, sync);
 				const localState = { collections: local.collections, meta };
-				const remoteState = { collections: snapM.collections, meta: peerMeta };
+				const theirs = mirrorList.reduce(
+					(c, { exclude }) => restoreWithheld(c, local.collections, exclude, sync),
+					snapM.collections
+				);
+				const remoteState = { collections: theirs, meta: peerMeta };
 				const result = merge(localState, remoteState, sync, baseMeta ?? undefined);
 				const conflicts = conflictsOf(result.conflicts, localState, remoteState);
 				const delta = changes(local.collections, result.collections, sync);
@@ -2023,14 +2089,16 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	async function doPull(source: SyncSource): Promise<SyncJournalEntry | null> {
 		if (!durable && peerList.length === 0 && mirrorList.length === 0) return null;
 		let entry: SyncJournalEntry | null = null;
+		let failed: Unread | undefined;
 		if (durable) {
 			const r = await pullRemoteIntoLocal(source);
 			if (r === 'locked') return null; // locked: skip peers and the push too, never clobber
-			// Unreachable: the push below re-checks the marker and holds back on its own.
-			entry = r === 'unreachable' ? null : r;
+			// The push below still holds back on its own (see mustReadFirst).
+			if (r instanceof Unread) failed = r;
+			else entry = r;
 		}
 		entry = (await foldPeers(source)) ?? entry;
-		if (durable) await pushDurable(source);
+		if (durable) await pushDurable(source, failed);
 		// Refresh the published copies when this converge moved data (a fold
 		// from a peer must reach the mirror readers too), and on the connect
 		// round so a freshly attached mirror exists right away.
@@ -2065,6 +2133,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			apply(migrated(decoded.snapshot, fromVersion));
 			await persistLocal();
 		}
+		remoteUnread = false;
 		await pushDurable();
 	}
 
@@ -2094,6 +2163,8 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	}: { keepSession?: boolean } = {}): Promise<void> {
 		if (durable && !keepSession) await durable.disconnect();
 		durable = null;
+		remoteUnread = false;
+		writerUnchecked = false;
 		label = null;
 		encrypted = false;
 		needsAttention = false;
@@ -2287,6 +2358,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				}
 				if (t) {
 					durable = t;
+					remoteUnread = remoteVersion === null;
 					targetKind = savedKind;
 					label = t.label;
 					// isReady() rethrows a genuine auth loss (open the gate) and returns
@@ -2449,7 +2521,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				// cannot be read accuses no one (unreadable stays overwritable,
 				// exactly as before this guard).
 				const remoteApp = await remoteAppOf(target);
-				if (remoteApp !== null && remoteApp !== app) {
+				if (typeof remoteApp === 'string' && remoteApp !== app) {
 					throw new SelfstoreError(
 						'FOREIGN_BACKUP',
 						`attachTarget(): the destination holds a backup written by app "${remoteApp}", not "${app}". Open it in its own application, or pick another file.`
@@ -2514,6 +2586,8 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 					await kv.del(KEY.baseMeta);
 				}
 				durable = target;
+				remoteUnread = strategy !== 'replace-remote';
+				writerUnchecked = remoteApp === undefined && remoteUnread;
 				targetKind = target.kind;
 				label = target.label;
 				const next = attachOpts?.password ?? null;
@@ -2547,8 +2621,10 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			// metadata + empty content), and zero bytes cannot be data anyone
 			// could lose. Only a NON-empty file that fails to parse propagates -
 			// that one may be someone's backup.
-			if (!blob || blob.size === 0)
-				return { hasBackup: false, date: null, encrypted: false, app: null };
+			if (!blob || blob.size === 0) {
+				const nothing = { hasBackup: false, date: null, encrypted: false, app: null };
+				return blob ? { ...nothing, emptyFile: true } : nothing;
+			}
 			// Remember this download (with the remote's current marker) so the attach
 			// that typically follows reuses it instead of fetching the same file again.
 			// A Blob is re-readable, so inspecting it here does not spend it.
@@ -2595,6 +2671,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		async unlock(password) {
 			if (!locked() || !password) return false;
 			setPass(password);
+			remoteUnread = true; // the password is unproven until it has opened the file
 			// Clear only the LOCK, not a SCHEMA_TOO_NEW ceiling gate we do not own: a
 			// downgraded app that hydrated newer-shape data must stay gated, or its
 			// pull-then-push would upload old-shaped records stamped with the newer
@@ -2702,10 +2779,19 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			if (mirrorList.some((m) => m.id === id)) {
 				throw new TypeError(`attachMirror(): a mirror with id "${id}" is already attached`);
 			}
+			const exclude = structuredClone(mirrorOpts.exclude ?? {});
+			for (const [name, keys] of Object.entries(exclude.fields ?? {})) {
+				if (keys.includes(idPathFor(sync, name).split('.')[0])) {
+					throw new TypeError(
+						`attachMirror(): the id field of "${name}" cannot be excluded - records merge by it`
+					);
+				}
+			}
 			mirrorList.push({
 				id,
 				target,
 				password: mirrorOpts.password,
+				exclude,
 				envelope: null,
 				label: target.label ?? id,
 				lastPublishAt: null,

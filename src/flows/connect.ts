@@ -272,6 +272,9 @@ export function connectFlow(
 	// Reset with every other piece of journey state, so a cancelled resume
 	// followed by an ordinary choice is an ordinary choice.
 	let resuming = false;
+	// The user pointed at a backup that exists: read as empty, it is a file not
+	// there yet (a sync in progress), never a blank one to fill.
+	let expectsBackup = false;
 
 	const backToChoose = (): void => {
 		generation++;
@@ -279,6 +282,7 @@ export function connectFlow(
 		password = null;
 		remoteEncrypted = false;
 		resuming = false;
+		expectsBackup = false;
 		m.set({
 			step: 'choose',
 			kind: null,
@@ -359,6 +363,9 @@ export function connectFlow(
 		target = t;
 		remoteEncrypted = info.encrypted;
 		m.set({ hasBackup: info.hasBackup, encrypted: info.encrypted });
+		if (info.emptyFile && expectsBackup) {
+			throw new SelfstoreError('TARGET_UNAVAILABLE', 'The backup reads as empty; try again.');
+		}
 		if (!info.hasBackup) {
 			// Empty destination: this device's data becomes its content. Nothing
 			// to ask, nothing to lose.
@@ -463,6 +470,7 @@ export function connectFlow(
 			const offer = options.resume;
 			if (!offer) return;
 			resuming = true;
+			expectsBackup = true;
 			const gen = ++generation;
 			m.set({ step: 'authorizing', kind: offer.kind, busy: true, error: null });
 			// No degraded mode and no form here: the host handed us a connector
@@ -488,6 +496,7 @@ export function connectFlow(
 			const { step, busy } = m.snapshot;
 			if (busy || (step !== 'choose' && step !== 'error')) return; // one popup per gesture
 			resuming = false;
+			expectsBackup = variant === 'open';
 			const connector = connectorFor(kind, variant);
 			if (!connector) return;
 			if (

@@ -648,6 +648,26 @@ describe('connectFlow: the resume offer', () => {
 		expect(engine.state.targetKind).toBe('device');
 	});
 
+	it('never fills a backup it was told to open and that reads as empty', async () => {
+		for (const gesture of ['resume', 'open'] as const) {
+			const { host, engine } = makeHost({ todos: [{ id: 'b', text: 'local' }] });
+			await engine.init();
+			const t = fakeTarget();
+			await t.target.save(new Blob([]));
+			const open = async () => t.target;
+			const flow = connectFlow(
+				host,
+				{ file: { open } },
+				{ resume: { kind: 'file', connect: open } }
+			);
+			if (gesture === 'resume') flow.resume();
+			else flow.choose('file', 'open');
+			const s = await until(flow, (x) => x.step === 'error' || x.step === 'connected');
+			expect(s.error?.code).toBe('TARGET_UNAVAILABLE');
+			expect((await t.target.load())?.size).toBe(0);
+		}
+	});
+
 	it('does nothing when nothing is remembered', () => {
 		const { host } = makeHost();
 		const flow = connectFlow(host, { drive: async () => null });

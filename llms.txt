@@ -101,7 +101,7 @@ collaborative editing (use a CRDT library), or Node-side storage.
   app key - beats a full-profile copy; memoryCache),
   deriveStatus, functional codec (exportSnapshot/importSnapshot/inspect/
   isEncrypted), AuthExpiredError. Sharing without touching the owner's file:
-  attachMirror(target, {password}) publishes a write-only COPY under the
+  attachMirror(target, {password, exclude?: {collections?, fields?}}) publishes a write-only COPY under the
   share key after every save/converge that moved data (state.mirrors), and
   attachPeer(source, {password}) reads another member's copy with ITS OWN
   key (state.peers) - crossed mirrors + keyed peers converge two PLAINTEXT
@@ -227,7 +227,9 @@ Protection and portable backups:
     await store.unprotect();
     await store.downloadBackup(filename?);   // hand the user a real .zip
     const blob = await store.exportBackup();
-    await store.importBackup(fileOrBytes, { password? }); // REPLACES local data
+    await store.importBackup(fileOrBytes, { password?, apps? }); // REPLACES local data
+    // FOREIGN_BACKUP: another app's file that would only empty the data; `apps`
+    // lists the other writers accepted ([] = this app alone)
 
 Observability (headless - the library ships stable KEYS, the app ships copy):
 
@@ -424,7 +426,7 @@ MANIFEST_ROLLBACK. Needs WebCrypto Ed25519+X25519 (evergreen browsers, Node
 ## Household sharing (mirror model), 'selfstore/households'
 
 Read-write sharing without re-keying anyone's backup: `createHouseholdGroup({
-store, kv, sealedKv?, backend, storageKey? })` - pass `cache.sealedKv` so K and the
+store, kv, sealedKv?, backend, storageKey?, exclude? })` - pass `cache.sealedKv` so K and the
 invitation capability rest sealed, not in the clear kv. The admin calls
 startShare() (refused on an encrypted store - the honest rule), publishes an
 invitation via the backend; a visitor opens it (openIncoming) and join()s:

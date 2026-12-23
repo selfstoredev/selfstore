@@ -14,8 +14,11 @@ interface Parts {
 
 const WALL_W = 15;
 const CTR_W = 6;
+const MAX_COUNTER = 10 ** CTR_W - 1;
 
 function encode(p: Parts): Hlc {
+	// Past its width a counter carries into the wall, so clocks stay ordered.
+	if (p.counter > MAX_COUNTER) return encode({ wall: p.wall + 1, counter: 0, node: p.node });
 	return `${String(p.wall).padStart(WALL_W, '0')}|${String(p.counter).padStart(CTR_W, '0')}|${p.node}`;
 }
 

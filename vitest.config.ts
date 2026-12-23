@@ -31,10 +31,10 @@ export default defineConfig({
 			// Never lower them to pass. `npm run floors` refuses a floor that trails
 			// its measure by more than half a point.
 			thresholds: {
-				statements: 89.8,
-				branches: 83.7,
+				statements: 90.2,
+				branches: 84.3,
 				functions: 88.0,
-				lines: 92.2
+				lines: 92.5
 			}
 		}
 	}
