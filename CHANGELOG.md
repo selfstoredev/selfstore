@@ -14,6 +14,18 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+### Added
+
+- **`store.record(change)` on the advanced store.** `schedule()`, plus the change itself written to the device at once; the promise resolves when it is there. For an app that owns its data and wants the same guarantee as `put()`. `LocalCache` gains an optional `journal`, which a custom cache may leave out: its edits then wait for the debounced save, as before.
+
+### Fixed
+
+- **An awaited write is no longer lost when the page closes right after it.** `put()`, `putAll()`, `remove()`, `clear()`, `putFile()`, `removeFile()` and `importBackup()` resolved at once and saved 800 ms later; a reload, a closed tab or a killed browser in between lost the edit, and the save on tab hide does not have time to finish. In Chromium, 587 of 600 awaited writes were lost that way, none now. Each edit is written to a journal in the cache before its promise resolves, sealed like the rest, replayed over the snapshot at the next start and dropped once a save holds it.
+  - An awaited write takes about 0.4 ms instead of 0.02, whatever the size of the store: load many records with one `putAll()`, not a loop of awaited `put()`. A large `putAll()` or file is written twice, once in the journal and once in the save.
+  - The promise rejects when the device refuses the write (a full quota). The edit stays in memory and the next save tries again. Not awaited, that rejection stays silent.
+  - A write that is not awaited can still be lost if the page closes in the same instant.
+  - An earlier version opens the same database and ignores the journal; what it edits is not overwritten when the newer one comes back.
+
 ## [1.8.43] - 2026-12-23
 
 ### Added

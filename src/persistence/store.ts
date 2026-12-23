@@ -56,7 +56,16 @@ import { isReservedStoreMode, type BackupTarget, type PeerSource } from './targe
 import type { LocalCache, CachedFile } from './cache';
 import { withhold, restoreWithheld, type MirrorExclusion } from './mirror-exclusion';
 
+import {
+	journalEntry,
+	replay,
+	type JournalBatch,
+	type JournalEntry,
+	type StoreChange
+} from './journal';
+
 export type { MirrorExclusion } from './mirror-exclusion';
+export type { StoreChange } from './journal';
 
 export type Mode = 'persistent' | 'ephemeral';
 /** Any BackupTarget kind, or a reserved store mode ('device', 'file-manual').
@@ -255,6 +264,13 @@ export interface LocalStore {
 	init(): Promise<void>;
 	/** Schedule a debounced save (call after each mutation). */
 	schedule(): void;
+	/** schedule(), and write what changed to the cache's journal at once: the
+	 *  promise resolves when the device holds the edit, before the snapshot and
+	 *  without waiting for the destination. Call it in the same tick as the
+	 *  mutation. Rejects when the device refuses the write; the edit then stays
+	 *  in memory and the scheduled save still tries. Left unawaited, that
+	 *  rejection is silent. */
+	record(change: StoreChange): Promise<void>;
 	/** Save now, cancelling the debounce (use on tab hide). */
 	flush(): Promise<void>;
 
@@ -915,6 +931,101 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	/** A transient, self-healing problem: reported, never gated. */
 	const transient = (message: string): StoreError => storeError('TARGET_UNAVAILABLE', message);
 
+	// The journal: edits not yet in a snapshot. `recorded` numbers them as they
+	// are made, `journaled` lists the batches this tab wrote and what they reach.
+	let recorded = 0;
+	let queued: { seq: number; entry: JournalEntry }[] = [];
+	let writing: Promise<void> | null = null;
+	const journaled: { key: string; upTo: number }[] = [];
+
+	/** Write what is queued as one batch. Edits made meanwhile share the next. */
+	function writeJournal(): Promise<void> {
+		const next = (writing ?? Promise.resolve())
+			.catch(() => undefined)
+			.then(async () => {
+				const taken = queued;
+				if (taken.length === 0) return;
+				queued = [];
+				const upTo = taken[taken.length - 1].seq;
+				const stamp = [taken[0].entry.at, upTo].map((n) => String(n).padStart(15, '0'));
+				const key = [...stamp, tabId].join(':');
+				const schema = Math.max(version, schemaCeiling);
+				try {
+					await cache.journal!.append(key, { schema, entries: taken.map((q) => q.entry) });
+				} catch (e) {
+					// Refused: the next write carries them too, or answers for them.
+					queued = [...taken, ...queued];
+					throw e;
+				}
+				journaled.push({ key, upTo });
+			});
+		writing = next;
+		return next;
+	}
+
+	/** Drop this tab's batches once a snapshot holds every edit up to `upTo`.
+	 *  One left behind is only stale: a replay sees its records have moved on. */
+	async function dropJournal(upTo = recorded): Promise<void> {
+		queued = queued.filter((q) => q.seq > upTo);
+		await writing?.catch(() => undefined);
+		queued = queued.filter((q) => q.seq > upTo); // a refused write puts them back
+		const done = journaled.filter((b) => b.upTo <= upTo);
+		if (done.length === 0) return;
+		journaled.splice(0, journaled.length, ...journaled.filter((b) => b.upTo > upTo));
+		await cache
+			.journal!.drop(done.map((b) => b.key))
+			.catch((e) => logger.error('[selfstore] journal cleanup failed', e));
+	}
+
+	/** The batches the last sessions wrote ahead of a snapshot that never came.
+	 *  An unreadable journal never stops a start: the snapshot stands alone. */
+	async function readJournal(): Promise<{ keys: string[]; batches: JournalBatch[] }> {
+		const stored = await (cache.journal?.read() ?? Promise.resolve([])).catch((e: unknown) => {
+			logger.error('[selfstore] journal read failed', e);
+			return [];
+		});
+		const batches = stored.map((s) => s.batch).filter((b) => b !== null);
+		if (batches.length < stored.length) logger.warn('[selfstore] damaged journal record skipped');
+		return { keys: stored.map((s) => s.key), batches };
+	}
+
+	/** The state the last session left: its snapshot, then its journal. Records
+	 *  are laid on the shape they were written for, so before the migration when
+	 *  they are as old as the snapshot, and after it when they are newer. */
+	async function lastState(
+		local: Snapshot | null,
+		batches: JournalBatch[]
+	): Promise<{ snap: Snapshot; storedV: number }> {
+		const storedV =
+			(await kv.get<number>(KEY.version)) ?? (local ? version : (batches[0]?.schema ?? version));
+		const known = (await kv.get<SyncMeta>(KEY.syncMeta)) ?? createMeta();
+		const savedAt = (await kv.get<number>(KEY.lastSavedAt)) ?? 0;
+		const lay = (snap: Snapshot, schema: number): Snapshot => {
+			const entries = batches.filter((b) => b.schema === schema).flatMap((b) => b.entries);
+			return entries.length > 0 ? replay(snap, known, entries, sync, savedAt) : snap;
+		};
+		const snap = migrated(lay(local ?? { collections: {}, files: [] }, storedV), storedV);
+		return { snap: storedV < version ? lay(snap, version) : snap, storedV };
+	}
+
+	/** Put replayed edits in a snapshot, then let go of their journal. */
+	async function settleReplay(keys: string[], replayed: boolean): Promise<void> {
+		try {
+			if (replayed) {
+				cacheAhead = true;
+				if (lastCopyAt !== null) {
+					copyIsStale = true;
+					await kv.set(KEY.copyStale, true);
+				}
+				await persistLocal();
+			}
+			await cache.journal!.drop(keys);
+		} catch (e) {
+			unsent = true;
+			logger.error('[selfstore] recovered edits could not be saved yet', e);
+		}
+	}
+
 	/** Fire-and-forget kv write with the failure logged instead of unhandled. */
 	function kvSetSafe(key: string, value: unknown, what: string): void {
 		kv.set(key, value).catch((e) => logger.error(`[selfstore] ${what} write failed`, e));
@@ -1199,6 +1310,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		// version number onto old-shape records - cross-device corruption), the same
 		// never-clobber rule convergeRemote and adoptTabState follow.
 		if (!(await foldTabWrites())) return;
+		const upTo = recorded;
 		const snap = await gather();
 		warnUnsyncable(snap.collections);
 		// Trim old delete-tombstones before stamping, so the sync metadata does not
@@ -1212,6 +1324,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		lastSavedAt = Date.now();
 		await kv.set(KEY.lastSavedAt, lastSavedAt);
 		await publishWrite('change');
+		await dropJournal(upTo);
 	}
 
 	/** Stamp the cache with a fresh write epoch and tell the other tabs. The
@@ -1675,9 +1788,11 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		// not flash "saving" or re-upload an unchanged backup. A genuine edit - or
 		// an edit not yet pushed to the remote - hashes differently and still
 		// saves, so this only ever drops redundant work, never a real change.
+		const upTo = recorded;
 		const digest = await contentDigest(await gather());
 		if (digest === lastSavedContentHash && !cacheAhead) {
 			if (editSeq === seq) pendingEdit = false;
+			await dropJournal(upTo); // undone: the cache already reads like this
 			return;
 		}
 		saving = true;
@@ -2186,6 +2301,10 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		// Empty the in-memory state first, so the UI clears immediately (no reload)
 		// and the snapshot we are about to persist/push is the empty one.
 		apply({ collections: {}, files: [] });
+		// The journal goes first, every tab's included: replayed at the next start,
+		// it would bring back what was just erased.
+		await dropJournal();
+		await cache.journal?.drop();
 
 		if (durable && !locked() && !needsAttention) {
 			// A destination is connected: keep it attached and overwrite its backup
@@ -2275,6 +2394,30 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	}
 	stateSnapshot = buildState();
 
+	function schedule(): void {
+		// Passive auto-save is armed only once init() hydrated the app: before
+		// that, gather() would snapshot emptiness over the cache (e.g. a stray
+		// track on a viewer page that never initializes persistence).
+		if (!ready) return;
+		pendingEdit = true; // a cross-tab refresh must save this, not adopt over it
+		editSeq++; // an edit landing mid-persist must keep pendingEdit (see doSave)
+		clearTimeout(timer);
+		// A background save failure (quota, cache write) must never surface as an
+		// unhandled rejection from a debounce timer: log it and let the next
+		// scheduled save retry.
+		timer = setTimeout(
+			() =>
+				save().catch((e) => {
+					// The edit is in memory only: say so, and let the stale checks retry it.
+					unsent = true;
+					notify();
+					logger.error('[selfstore] scheduled save failed', e);
+				}),
+			debounceMs
+		);
+		armIdleLock(); // user activity resets the auto-lock countdown
+	}
+
 	return {
 		app,
 
@@ -2298,15 +2441,22 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			// before any durable home is attached (best-effort, never blocks boot).
 			void Promise.resolve(cache.requestPersistent?.()).catch(() => undefined);
 
+			// Read before the data: a tab that writes meanwhile is then folded in by the
+			// next save, never taken for already seen.
+			const epoch = await kv.get<string>(KEY.epoch);
 			const local = await cache.load();
-			if (local) {
-				const snap = await cachedToSnapshot(local);
-				const storedV = (await kv.get<number>(KEY.version)) ?? version;
+			const pending = await readJournal();
+			const replayed = pending.batches.length > 0;
+			if (local || replayed) {
+				const { snap, storedV } = await lastState(
+					local && (await cachedToSnapshot(local)),
+					pending.batches
+				);
 				// A cache written by a newer schema (the app was downgraded) still
 				// hydrates - the data is the user's - but the gate blocks pushes so the
 				// older app can never clobber the newer shape elsewhere.
 				if (isNewerSchema(storedV)) gateNewerSchema(storedV);
-				apply(migrated(snap, storedV));
+				apply(snap);
 			}
 
 			lastSavedAt = (await kv.get<number>(KEY.lastSavedAt)) ?? null;
@@ -2324,9 +2474,11 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			baseMeta = (await kv.get<SyncMeta>(KEY.baseMeta)) ?? null;
 			remoteVersion = (await kv.get<string>(KEY.remoteVersion)) ?? null;
 			journal = (await kv.get<SyncJournalEntry[]>(KEY.syncJournal)) ?? [];
-			// Everything above reflects the cache as of now: later folds only need to
-			// absorb writes that land after this point.
-			seenEpoch = await kv.get<string>(KEY.epoch);
+			seenEpoch = epoch;
+			// Queued ahead of the first converge, so these edits enter it like any
+			// other. Not awaited: the journal holds them, and another tab's save may
+			// be holding the lock.
+			if (pending.keys.length > 0) void serialize(() => settleReplay(pending.keys, replayed));
 
 			const savedKind = (await kv.get<TargetKind>(KEY.targetKind)) ?? 'device';
 			if (!isReservedStoreMode(savedKind)) {
@@ -2414,28 +2566,15 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			notify();
 		},
 
-		schedule() {
-			// Passive auto-save is armed only once init() hydrated the app: before
-			// that, gather() would snapshot emptiness over the cache (e.g. a stray
-			// track on a viewer page that never initializes persistence).
-			if (!ready) return;
-			pendingEdit = true; // a cross-tab refresh must save this, not adopt over it
-			editSeq++; // an edit landing mid-persist must keep pendingEdit (see doSave)
-			clearTimeout(timer);
-			// A background save failure (quota, cache write) must never surface as an
-			// unhandled rejection from a debounce timer: log it and let the next
-			// scheduled save retry.
-			timer = setTimeout(
-				() =>
-					save().catch((e) => {
-						// The edit is in memory only: say so, and let the stale checks retry it.
-						unsent = true;
-						notify();
-						logger.error('[selfstore] scheduled save failed', e);
-					}),
-				debounceMs
-			);
-			armIdleLock(); // user activity resets the auto-lock countdown
+		schedule,
+
+		record(change) {
+			schedule();
+			if (!ready || mode !== 'persistent' || !cache.journal) return Promise.resolve();
+			queued.push({ seq: ++recorded, entry: journalEntry(change, meta, sync) });
+			const written = writeJournal();
+			written.catch((e) => logger.error('[selfstore] journal write failed', e));
+			return written;
 		},
 
 		lock: lockNow,
@@ -2576,6 +2715,8 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 					await persistGroupSeq(g.manifest.group, Math.max(stored ?? 0, g.manifest.seq));
 				}
 				await dropDurable({ keepSession: attachOpts?.keepSession });
+				// An edit made for the home being left must not replay into this one.
+				if (attachOpts?.wipe || strategy === 'replace-local') await dropJournal();
 				if (attachOpts?.wipe) {
 					// A brand-new home starts blank: empty data and fresh sync meta (no
 					// clocks or tombstones carried over from the previous backup).

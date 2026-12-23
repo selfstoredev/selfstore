@@ -29,6 +29,7 @@ import {
 	type LocalCache
 } from '../persistence/cache';
 import type { BackupTarget } from '../persistence/target';
+import type { StoreChange } from '../persistence/journal';
 import type { StatusDescriptor } from '../persistence/status';
 import type { SyncConfig } from '../sync';
 import { idOf } from '../sync/merge';
@@ -151,8 +152,11 @@ export interface SimpleStore<
 	all<K extends keyof S & string>(collection: K): readonly S[K][];
 	/** One record by id, or undefined. */
 	get<K extends keyof S & string>(collection: K, id: string): S[K] | undefined;
-	/** Insert or replace one record (auto-saves, debounced). Throws a TypeError
-	 *  when the record has no non-empty string id. */
+	/** Insert or replace one record. The promise resolves once this device holds
+	 *  the edit, so a reload right after keeps it; it does not wait for the
+	 *  destination, and rejects when the device refuses the write (the edit then
+	 *  stays in memory and the next save tries again). True of every write below.
+	 *  Throws a TypeError when the record has no non-empty string id. */
 	put<K extends keyof S & string>(collection: K, record: S[K]): Promise<void>;
 	/** Insert or replace many records in one save. */
 	putAll<K extends keyof S & string>(collection: K, records: S[K][]): Promise<void>;
@@ -624,18 +628,52 @@ export async function selfstore<
 		});
 	}
 
-	function mutate(collection: string, next: SimpleRecord[]): Promise<void> {
+	function mutate(
+		collection: string,
+		next: SimpleRecord[],
+		change: { put?: SimpleRecord[]; remove?: string[] }
+	): Promise<void> {
 		collections = { ...collections, [collection]: next };
+		// Recorded before the subscribers run: one that writes in turn comes after.
+		const recorded = store.record({ collections: { [collection]: change } });
 		emitData();
-		store.schedule();
-		return Promise.resolve();
+		return recorded;
 	}
 
-	function mutateFiles(next: SnapshotFile[]): Promise<void> {
+	function mutateFiles(
+		next: SnapshotFile[],
+		change: NonNullable<StoreChange['files']>
+	): Promise<void> {
 		files = next;
+		const recorded = store.record({ files: change });
 		emitData();
-		store.schedule();
-		return Promise.resolve();
+		return recorded;
+	}
+
+	/** The ids of a collection, as the journal names what an edit removes. */
+	const idsIn = (collection: string, rows: SimpleRecord[]): string[] =>
+		rows
+			.map((r) => recordId(options.sync, collection, r))
+			.filter((id): id is string => id !== null);
+
+	/** What replacing everything by `next` changes: all of it put, the rest removed. */
+	function replacement(
+		next: Record<string, SimpleRecord[]>,
+		nextFiles: SnapshotFile[]
+	): StoreChange {
+		const names = new Set([...Object.keys(collections), ...Object.keys(next)]);
+		const kept = new Set(nextFiles.map((f) => f.id));
+		return {
+			collections: Object.fromEntries(
+				[...names].map((name) => {
+					const put = next[name] ?? [];
+					const stays = new Set(idsIn(name, put));
+					const remove = idsIn(name, collections[name] ?? []).filter((id) => !stays.has(id));
+					return [name, { put, remove }];
+				})
+			),
+			files: { put: nextFiles, remove: files.map((f) => f.id).filter((id) => !kept.has(id)) }
+		};
 	}
 
 	async function connectTarget(
@@ -695,7 +733,8 @@ export async function selfstore<
 			const at = rows.findIndex((r) => recordId(options.sync, collection, r) === id);
 			return mutate(
 				collection,
-				at === -1 ? [...rows, record] : rows.map((r, i) => (i === at ? record : r))
+				at === -1 ? [...rows, record] : rows.map((r, i) => (i === at ? record : r)),
+				{ put: [record] }
 			);
 		},
 		putAll<K extends keyof S & string>(collection: K, given: S[K][]): Promise<void> {
@@ -710,16 +749,19 @@ export async function selfstore<
 				if (typeof at === 'number') rows[at] = r;
 				else byId.set(ids[i], rows.push(r) - 1);
 			});
-			return mutate(collection, rows);
+			return mutate(collection, rows, { put: records });
 		},
 		remove<K extends keyof S & string>(collection: K, id: string): Promise<void> {
 			const rows = collections[collection] ?? [];
 			const next = rows.filter((r) => recordId(options.sync, collection, r) !== id);
-			return next.length === rows.length ? Promise.resolve() : mutate(collection, next);
+			return next.length === rows.length
+				? Promise.resolve()
+				: mutate(collection, next, { remove: [id] });
 		},
 		clear<K extends keyof S & string>(collection: K): Promise<void> {
-			if ((collections[collection] ?? []).length === 0) return Promise.resolve();
-			return mutate(collection, []);
+			const rows = collections[collection] ?? [];
+			if (rows.length === 0) return Promise.resolve();
+			return mutate(collection, [], { remove: idsIn(collection, rows) });
 		},
 		onChange(fn: () => void): () => void {
 			dataSubs.add(fn);
@@ -761,13 +803,14 @@ export async function selfstore<
 				bytes
 			};
 			await mutateFiles(
-				at === -1 ? [...files, entry] : files.map((f, i) => (i === at ? entry : f))
+				at === -1 ? [...files, entry] : files.map((f, i) => (i === at ? entry : f)),
+				{ put: [entry] }
 			);
 			return id;
 		},
 		removeFile(id: string): Promise<void> {
 			const next = files.filter((f) => f.id !== id);
-			return next.length === files.length ? Promise.resolve() : mutateFiles(next);
+			return next.length === files.length ? Promise.resolve() : mutateFiles(next, { remove: [id] });
 		},
 
 		async connectDrive(auth: DriveAuth, opts?: { password?: string }): Promise<ConnectOutcome> {
@@ -862,10 +905,13 @@ export async function selfstore<
 			if (writer && !opts?.apps && onlyEmpties(collections, next)) {
 				throw foreignBackup(writer, app);
 			}
+			const nextFiles = snap.files ?? [];
+			const change = replacement(next, nextFiles);
 			collections = next;
-			files = snap.files ?? [];
+			files = nextFiles;
+			const recorded = store.record(change);
 			emitData();
-			store.schedule();
+			await recorded;
 		},
 
 		get status(): StatusDescriptor {

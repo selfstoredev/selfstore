@@ -158,8 +158,8 @@ operator, so fanning out is exactly when `requireEncryption` earns its keep.
 
 ### T13 - A lost or forensically-imaged device
 Someone images the disk, dumps the IndexedDB object stores, or exfiltrates part
-of the profile. **Mitigation:** the local cache seals the collections snapshot
-and every file blob under a non-extractable per-device AES-256-GCM key
+of the profile. **Mitigation:** the local cache seals the collections snapshot,
+the edits written ahead of it and every file blob under a non-extractable per-device AES-256-GCM key
 (cache-crypto), fresh IV per record; only the small kv bookkeeping (sync
 metadata, the redacted journal - T11) stays in the clear. Bookkeeping that is
 itself a secret - a household share's key K, its mailbox id, its invitation

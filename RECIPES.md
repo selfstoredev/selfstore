@@ -251,6 +251,8 @@ const store = createLocalStore({
 });
 await store.init();                      // hydrate from cache
 myApp.onEveryChange(() => store.schedule());   // debounced auto-save
+// Or say what changed, and await it: the device then holds the edit already.
+await store.record({ collections: { todos: { put: [todo], remove: [oldId] } } });
 window.addEventListener('pagehide', () => store.flush());
 ```
 
