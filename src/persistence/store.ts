@@ -364,8 +364,11 @@ export interface LocalStore {
 	attachReplica(target: BackupTarget, opts?: { id?: string }): string;
 	/** Detach a replica locally (the copy already written stays where it is). */
 	detachReplica(id: string): void;
-	/** Switch to degraded download-on-demand mode (non-Chromium file). */
-	setManualFile(): Promise<void>;
+	/** Switch to degraded download-on-demand mode (non-Chromium file). With a
+	 *  `password`, every copy exported from there is encrypted with it; a reload
+	 *  then asks for it (unlock) before the next export. Without one, a password
+	 *  this mode already has is kept. */
+	setManualFile(opts?: { password?: string }): Promise<void>;
 	/** Unlock an encrypted target: the password is held in memory only, then a
 	 *  converge runs. False on a wrong password (the gate re-raises) or when
 	 *  the target is not locked (use `reconnect`). */
@@ -481,6 +484,9 @@ const KEY = {
 	copyAt: 'copyAt',
 	copyStale: 'copyStale',
 	enc: 'enc',
+	// The slots of a download-only backup: no file to try a password against, so
+	// they are what unlock() proves it with after a reload.
+	manualSlots: 'manualSlots',
 	targetKind: 'targetKind',
 	remoteVersion: 'remoteVersion',
 	syncJournal: 'syncJournal',
@@ -819,6 +825,9 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	// indefinitely. Reset on each save (user activity).
 	const IDLE_LOCK_MS = 30 * 60 * 1000;
 
+	/** Download-on-demand: this browser can write a file, never hold one. */
+	const isManual = (): boolean => targetKind === 'file-manual';
+
 	// A kind naming a real durable target (anything but the store modes).
 	const durableKind = (): boolean => !isReservedStoreMode(targetKind);
 
@@ -886,7 +895,8 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	// (the data key). An external-key unlock (a passkey) holds the envelope without
 	// a password, so it reads as unlocked; a password lock clears both (setPass(null)
 	// drops the envelope), so it reads as locked. Group mode is never "locked" here.
-	const locked = (): boolean => durableKind() && encrypted && !pass && !envelope && !group;
+	const locked = (): boolean =>
+		(durableKind() || isManual()) && encrypted && !pass && !envelope && !group;
 
 	/** The group read options for the own target: only copies signed by this
 	 *  member's key are ours (each member's copy is single-writer; a foreign
@@ -1401,12 +1411,13 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		// Adopt the other tab's remote fingerprint too (it pushed, or forgot and
 		// cleared it): keeping our own stale hash would wrongly skip a needed push.
 		lastSavedContentHash = (await kv.get<string>(KEY.savedHash)) ?? null;
-		if (durable) {
+		if (durable || isManual()) {
 			// Another tab may have added or removed the backup password: refresh the
 			// flag so this tab re-locks (and asks) instead of pushing the wrong setting.
 			encrypted = (await kv.get(KEY.enc)) === true;
 			needsAttention = needsAttention || locked();
 		}
+		if (isManual()) pendingDownload = await copyIsDue();
 		seenEpoch = current;
 		notify();
 	}
@@ -2228,6 +2239,46 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 	const pull = (source: SyncSource): Promise<SyncJournalEntry | null> =>
 		serialize(() => doPull(source));
 
+	// Sealed where the cache can: a slot is a way to try passwords offline.
+	const slotStore = cache.sealedKv ?? kv;
+
+	/** Download mode: set or remove the password every written copy carries. */
+	async function protectManual(password: string | null): Promise<void> {
+		const dataKey = crypto.getRandomValues(new Uint8Array(32));
+		const slots = password ? [await mintSlot(password, dataKey)] : null;
+		// The slots first: a flag without them would ask for a password nothing proves.
+		if (slots) await slotStore.set(KEY.manualSlots, slots);
+		await kv.set(KEY.enc, !!slots);
+		if (!slots) await slotStore.del(KEY.manualSlots);
+		encrypted = !!slots;
+		setPass(password);
+		envelope = slots && { dataKey, slots };
+	}
+
+	/** Download mode: prove the password on the stored slots, then hold the key. */
+	async function unlockManual(password: string): Promise<boolean> {
+		const slots = (await slotStore.get<PasswordSlot[]>(KEY.manualSlots)) ?? [];
+		for (const slot of slots) {
+			const dataKey = await openSlot(slot, password);
+			if (!dataKey) continue;
+			setPass(password);
+			envelope = { dataKey, slots };
+			needsAttention = schemaCeiling > version; // see unlock()
+			if (!needsAttention) lastError = null;
+			notify();
+			return true;
+		}
+		raiseGate('DECRYPT_FAILED', 'Wrong password.');
+		return false;
+	}
+
+	/** Download mode: whether the data here is in no file yet. */
+	async function copyIsDue(): Promise<boolean> {
+		if (lastCopyAt !== null) return copyIsStale;
+		const { collections, files } = await gather();
+		return files.length > 0 || Object.values(collections).some((rows) => rows.length > 0);
+	}
+
 	/** Replace local data with the target's backup, then make the target match. */
 	/** `incoming` is the copy attachTarget already read, before letting go of
 	 *  the previous home; without it the remote is read here. */
@@ -2268,7 +2319,9 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			mode = 'persistent';
 			await kv.set(KEY.mode, 'persistent');
 		}
-		await cache.requestPersistent?.();
+		// Never awaited: Firefox asks the user, and a question left open would hang
+		// the connect behind it.
+		void Promise.resolve(cache.requestPersistent?.()).catch(() => undefined);
 	}
 
 	/** keepSession: drop the target object but leave its credentials/session
@@ -2287,6 +2340,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 		setPass(null);
 		group = null; // the group config belongs to the departed target's attach
 		await kv.del(KEY.enc);
+		await slotStore.del(KEY.manualSlots);
 		await setRemoteVersion(null); // the marker belongs to the departed target
 		// The content fingerprint describes what reached the DEPARTED remote. Carried
 		// into a new (or no) target it would wrongly skip the seed push to the new
@@ -2549,7 +2603,9 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				// the profile still reads the destination and a reconnect can retry.
 			} else if (savedKind === 'file-manual') {
 				targetKind = 'file-manual';
-				pendingDownload = false;
+				encrypted = (await kv.get(KEY.enc)) === true;
+				needsAttention = needsAttention || locked();
+				pendingDownload = await copyIsDue();
 			}
 			// Peers attached before init() with no durable home (a read-only
 			// follower): fold them now - with a durable target the boot pull above
@@ -2793,24 +2849,31 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 			};
 		},
 
-		setManualFile() {
+		setManualFile(opts) {
+			const password = opts?.password;
+			if (password) assertPasswordPolicy(password);
 			// Serialized with the save/pull chain: dropping the durable target and
 			// re-persisting must not interleave with an in-flight debounced save or a
 			// focus-pull (which could push to, or converge from, the target we are
 			// detaching mid-operation).
 			return serialize(async () => {
 				await becomePersistent();
-				await dropDurable();
-				targetKind = 'file-manual';
-				pendingDownload = false;
-				await kv.set(KEY.targetKind, 'file-manual');
+				// Asked again without a password, a protected mode stays protected.
+				if (password || !isManual() || !encrypted) {
+					await dropDurable();
+					targetKind = 'file-manual';
+					await kv.set(KEY.targetKind, 'file-manual');
+					if (password) await protectManual(password);
+				}
 				await persistLocal();
+				pendingDownload = await copyIsDue();
 				notify();
 			});
 		},
 
 		async unlock(password) {
 			if (!locked() || !password) return false;
+			if (isManual()) return serialize(() => unlockManual(password));
 			setPass(password);
 			remoteUnread = true; // the password is unproven until it has opened the file
 			// Clear only the LOCK, not a SCHEMA_TOO_NEW ceiling gate we do not own: a
@@ -3049,7 +3112,7 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				);
 			}
 			if (password) assertPasswordPolicy(password);
-			if (!durable) {
+			if (!durable && !isManual()) {
 				throw new SelfstoreError('NOT_CONNECTED', 'setEncryption(): no destination is connected.');
 			}
 			if (locked() || needsAttention) {
@@ -3057,6 +3120,16 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 					'TARGET_WRITE_FAILED',
 					'setEncryption(): the store needs attention; resolve it before changing encryption.'
 				);
+			}
+			if (isManual()) {
+				return serialize(async () => {
+					await protectManual(password);
+					// The file on disk still opens the old way: a new one is due.
+					copyIsStale = true;
+					await kv.set(KEY.copyStale, true);
+					pendingDownload = await copyIsDue();
+					notify();
+				});
 			}
 			return serialize(async () => {
 				// Converge first, under the current setting: another replica may have

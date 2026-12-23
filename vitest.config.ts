@@ -32,9 +32,9 @@ export default defineConfig({
 			// its measure by more than half a point.
 			thresholds: {
 				statements: 90.2,
-				branches: 84.3,
+				branches: 84.8,
 				functions: 88.3,
-				lines: 92.5
+				lines: 93
 			}
 		}
 	}

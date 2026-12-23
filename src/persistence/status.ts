@@ -58,7 +58,8 @@ export function deriveStatus(input: StatusInput): StatusDescriptor {
 		};
 	}
 
-	if (isDurableKind(input.targetKind) && input.needsAttention) {
+	const manualLocked = input.targetKind === 'file-manual' && input.locked;
+	if ((isDurableKind(input.targetKind) || manualLocked) && input.needsAttention) {
 		return {
 			state: 'needs-attention',
 			severity: 'danger',

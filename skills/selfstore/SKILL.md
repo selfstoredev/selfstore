@@ -84,7 +84,7 @@ visitor.
 import { gisDriveAuth } from 'selfstore';
 
 const outcome = await store.connectDrive(gisDriveAuth({ clientId })); // or connectFile / connectWebdav / connectS3
-if (outcome === 'started' || outcome === 'merged') {
+if (outcome !== 'cancelled') {
   await store.protect(passphrase); // end-to-end encryption from here on
 }
 await store.downloadBackup(); // hand the user a real .zip

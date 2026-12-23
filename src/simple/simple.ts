@@ -204,7 +204,8 @@ export interface SimpleStore<
 	 *  UNEXPECTEDLY_UNENCRYPTED (a password for a plain backup) are all thrown
 	 *  before anything changes. Same rule for every connect below. */
 	connectDrive(auth: DriveAuth, opts?: { password?: string }): Promise<ConnectOutcome>;
-	/** Connect a disk file (File System Access; falls back to manual download). */
+	/** Connect a disk file (File System Access; falls back to manual download,
+	 *  where the password encrypts every downloaded copy). */
 	connectFile(opts?: { password?: string }): Promise<ConnectOutcome>;
 	/** Connect a WebDAV server (Nextcloud, ownCloud, your own). */
 	connectWebdav(config: WebdavConfig, opts?: { password?: string }): Promise<ConnectOutcome>;
@@ -595,7 +596,8 @@ export async function selfstore<
 	// that wrote it. Dropping to 'device' is the honest state: manual mode had
 	// already released the durable target, so there is nothing to detach - only
 	// a stale claim to stop repeating, and a destination the host can offer again.
-	if (store.state.targetKind === 'file-manual' && fileIsSupported()) {
+	// A protected mode is kept: detaching would drop its password unasked.
+	if (store.state.targetKind === 'file-manual' && !store.state.encrypted && fileIsSupported()) {
 		await store.detachTarget();
 	}
 
@@ -834,7 +836,7 @@ export async function selfstore<
 				if (target) return connectTarget(target, opts);
 				if (fileIsSupported()) return 'cancelled';
 			}
-			await store.setManualFile();
+			await store.setManualFile(opts);
 			return 'manual';
 		},
 		async connectWebdav(

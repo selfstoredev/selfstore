@@ -343,8 +343,8 @@ export function connectFlow(
 	function degradeToManual(kind: ConnectKind): void {
 		const gen = ++generation;
 		m.set({ step: 'authorizing', kind, busy: true, error: null });
-		void host.engine
-			.setManualFile()
+		void hostSecret()
+			.then((secret) => host.engine.setManualFile(secret ? { password: secret } : undefined))
 			.then(() => {
 				if (gen !== generation) return;
 				m.set({ step: 'connected', outcome: 'manual', busy: false });
