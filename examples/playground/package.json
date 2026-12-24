@@ -10,7 +10,7 @@
 		"selfstore": "^1.8.44"
 	},
 	"devDependencies": {
-		"typescript": "^7.0.2",
-		"vite": "^8.4.3"
+		"typescript": "^7.1.2",
+		"vite": "^8.4.5"
 	}
 }
