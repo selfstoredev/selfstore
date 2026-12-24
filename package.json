@@ -147,7 +147,7 @@
 		"prettier": "^3.9.6",
 		"simple-git-hooks": "^2.13.1",
 		"tsup": "^9.0.0",
-		"typescript": "^6.0.3",
+		"typescript": "^7.1.2",
 		"typescript-eslint": "^8.65.0",
 		"vitest": "^5.0.0",
 		"yjs": "^13.6.31"
