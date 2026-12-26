@@ -7,6 +7,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # typescript 7 waits for typescript-eslint: 8.77.0, the latest, still
+    # declares typescript >=4.8.4 <6.1.0, so `npm ci` fails with ERESOLVE
+    # before a single check runs (measured on #325, 2026-12-26). Remove this
+    # entry the day typescript-eslint accepts 7. TS 8 is not ignored.
+    ignore:
+      - dependency-name: typescript
+        versions: ['7.x']
     groups:
       npm-minor-patch:
         update-types:
