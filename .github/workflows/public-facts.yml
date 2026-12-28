@@ -1,0 +1,19 @@
+name: public-facts
+# Tells, on a schedule only, which public fact written here its publisher changed or will end:
+# an issue when someone has to choose, a pull request for a value marked in a comment.
+on:
+  schedule:
+    - cron: '43 6 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  public-facts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: changedon/changedon@bc42e0a21eca0792559d20d340d8e952119c05b4 # v1.0.2
