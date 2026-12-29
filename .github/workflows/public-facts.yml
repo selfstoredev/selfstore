@@ -11,9 +11,9 @@ permissions:
 jobs:
   public-facts:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: changedon/changedon@bc42e0a21eca0792559d20d340d8e952119c05b4 # v1.0.2
+      - uses: changedon/changedon@24a9532a5b146daee99ddaed43b2a5d8854d4619 # v1.0.4
