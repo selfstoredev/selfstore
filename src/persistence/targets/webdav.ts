@@ -213,22 +213,23 @@ export interface WebdavPeerOptions {
  *  read-only link. Failures follow the peer protocol: a 401/403 is a genuine
  *  loss of read access (AuthExpiredError), 404 means "not published yet"
  *  (null), anything else is transient. */
-export function peer(opts: WebdavPeerOptions): PeerSource {
+export function peer(given: WebdavPeerOptions): PeerSource {
+	// A COPY, read from here on: the header below is built from the credentials
+	// of this call, and a caller changing its own object afterwards would send
+	// it to another URL.
+	const opts: WebdavPeerOptions = { ...given };
 	// Basic-auth credentials are cleartext on the wire, so require https when they
 	// are present; a credential-less public link carries only ciphertext, so any
 	// host it lives on is the member's own choice.
-	// The URL is read ONCE: the header below is built from the credentials of this
-	// call, and a caller changing `opts.url` afterwards would send it elsewhere.
-	const { url } = opts;
-	if (opts.username !== undefined) assertSecureUrl(url);
+	if (opts.username !== undefined) assertSecureUrl(opts.url);
 	const headers =
 		opts.username !== undefined
 			? { Authorization: 'Basic ' + btoa(`${opts.username}:${opts.password ?? ''}`) }
 			: undefined;
 	return {
-		label: opts.label ?? labelOf(url),
+		label: opts.label ?? labelOf(opts.url),
 		async load(): Promise<Blob | null> {
-			const res = await fetch(url, {
+			const res = await fetch(opts.url, {
 				method: 'GET',
 				headers,
 				signal: AbortSignal.timeout(DATA_DEADLINE_MS)
@@ -244,7 +245,7 @@ export function peer(opts: WebdavPeerOptions): PeerSource {
 		},
 		async stat(): Promise<string | null> {
 			try {
-				const res = await fetch(url, {
+				const res = await fetch(opts.url, {
 					method: 'HEAD',
 					headers,
 					signal: AbortSignal.timeout(META_DEADLINE_MS)
