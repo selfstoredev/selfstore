@@ -14,6 +14,10 @@ version number is not asking you to trust.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A WebDAV target keeps the URL it validated.** `webdav.connect()` and `webdav.peer()` built the `Authorization` header once and read the URL from the caller's object on every request: a host changing that object afterwards sent the stored credentials to the new URL, unchecked, and `connect()` could persist a config it had not validated. Both now copy what they were given before checking it.
+
 ## [1.8.45] - 2026-12-23
 
 ### Fixed

@@ -217,15 +217,18 @@ export function peer(opts: WebdavPeerOptions): PeerSource {
 	// Basic-auth credentials are cleartext on the wire, so require https when they
 	// are present; a credential-less public link carries only ciphertext, so any
 	// host it lives on is the member's own choice.
-	if (opts.username !== undefined) assertSecureUrl(opts.url);
+	// The URL is read ONCE: the header below is built from the credentials of this
+	// call, and a caller changing `opts.url` afterwards would send it elsewhere.
+	const { url } = opts;
+	if (opts.username !== undefined) assertSecureUrl(url);
 	const headers =
 		opts.username !== undefined
 			? { Authorization: 'Basic ' + btoa(`${opts.username}:${opts.password ?? ''}`) }
 			: undefined;
 	return {
-		label: opts.label ?? labelOf(opts.url),
+		label: opts.label ?? labelOf(url),
 		async load(): Promise<Blob | null> {
-			const res = await fetch(opts.url, {
+			const res = await fetch(url, {
 				method: 'GET',
 				headers,
 				signal: AbortSignal.timeout(DATA_DEADLINE_MS)
@@ -241,7 +244,7 @@ export function peer(opts: WebdavPeerOptions): PeerSource {
 		},
 		async stat(): Promise<string | null> {
 			try {
-				const res = await fetch(opts.url, {
+				const res = await fetch(url, {
 					method: 'HEAD',
 					headers,
 					signal: AbortSignal.timeout(META_DEADLINE_MS)
@@ -257,8 +260,12 @@ export function peer(opts: WebdavPeerOptions): PeerSource {
 /** Validate + persist the config, returning the target, or null when the server
  *  is unreachable, rejects the credentials, or blocks the cross-origin request. */
 export async function connect(opts: WebdavConnectOptions): Promise<BackupTarget | null> {
-	assertSecureUrl(opts.config.url); // cleartext credentials over http are refused up front
-	const target = fromConfig(opts.config, opts.kv);
+	// A COPY, taken before the check: the target, its Authorization header and the
+	// persisted config all come from the object that was validated, so a caller
+	// changing its own config later cannot move the credentials to another URL.
+	const config: WebdavConfig = { ...opts.config };
+	assertSecureUrl(config.url); // cleartext credentials over http are refused up front
+	const target = fromConfig(config, opts.kv);
 	// isReady() now THROWS on a 401/403 (so a later rejection gates the store); at
 	// first connect a rejection just means "wrong credentials, try again", so a
 	// throw here reads the same as false - report null, persist nothing.
@@ -269,7 +276,7 @@ export async function connect(opts: WebdavConnectOptions): Promise<BackupTarget 
 		ok = false;
 	}
 	if (!ok) return null;
-	await saveConfig(opts.kv, opts.config);
+	await saveConfig(opts.kv, config);
 	return target;
 }
 

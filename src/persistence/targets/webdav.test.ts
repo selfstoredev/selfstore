@@ -37,6 +37,24 @@ function fakeFetch(byMethod: Record<string, () => Response>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('webdav target', () => {
+	it('keeps the validated URL: a config changed after connect moves no credential and is not stored', async () => {
+		const kv = memKV();
+		const fetched = fakeFetch({
+			HEAD: () => new Response(null, { status: 200 }),
+			GET: () => new Response('zip', { status: 200 }),
+			PUT: () => new Response(null, { status: 201, headers: { ETag: 'e1' } })
+		});
+		vi.stubGlobal('fetch', fetched);
+		const config = { ...CFG };
+		const pending = connect({ kv, config });
+		config.url = 'http://elsewhere.example/steal';
+		const target = (await pending)!;
+		await target.load();
+		await target.save(new Blob(['zip']));
+		expect(new Set(fetched.mock.calls.map(([url]) => url))).toEqual(new Set([CFG.url]));
+		expect((await fromSession({ kv }))!.label).toBe('cloud.example');
+	});
+
 	it('connects on a good HEAD and stores the credentials encrypted, not in the clear', async () => {
 		const kv = memKV();
 		vi.stubGlobal(
@@ -234,6 +252,20 @@ describe('webdav target', () => {
 
 describe('webdav peer (read-only)', () => {
 	const URL_RO = 'https://cloud.example/s/tok3n/download';
+
+	it('keeps sending its credentials to the URL it was given, whatever the caller changes later', async () => {
+		const fetched = fakeFetch({
+			GET: () => new Response('COPY', { status: 200 }),
+			HEAD: () => new Response(null, { status: 200 })
+		});
+		vi.stubGlobal('fetch', fetched);
+		const opts = { url: URL_RO, username: 'me', password: 'secret' };
+		const p = peer(opts);
+		opts.url = 'http://elsewhere.example/steal';
+		await p.load();
+		await p.stat!();
+		expect(fetched.mock.calls.map(([url]) => url)).toEqual([URL_RO, URL_RO]);
+	});
 
 	it('loads a member copy via GET and reports the version via HEAD', async () => {
 		vi.stubGlobal(
