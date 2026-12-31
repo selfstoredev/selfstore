@@ -16,4 +16,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: changedon/changedon@24a9532a5b146daee99ddaed43b2a5d8854d4619 # v1.0.4
+      - uses: changedon/changedon@74392fe6584696615696aed1827ec608ff9a32a5 # v1.0.6
