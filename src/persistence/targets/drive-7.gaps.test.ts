@@ -79,6 +79,16 @@ describe('findOrCreateOwnFile catch block (lines 324-325)', () => {
 		expectEveryCallAuthorized('t2');
 	});
 
+	// Audit Codex of 2027-01-01: two namesakes left by racing creates, and the
+	// search took whichever Drive listed first.
+	it('asks Drive for the most recently written namesake', async () => {
+		const auth = createMockAuth({ tokenThrows: false, reconnectResult: true, secondToken: 't2' });
+		await findOrCreateOwnFile({ auth, kv: createMockKV(), fileName: 'backup.json' });
+		const [url] = mockFetch.mock.calls[0] as [string, RequestInit];
+		expect(url).toContain('orderBy=modifiedTime%20desc');
+		expect(url).toContain('pageSize=1');
+	});
+
 	it('returns created file when token throws, reconnect true, no existing file', async () => {
 		mockFetch
 			.mockResolvedValueOnce({ ok: true, json: async () => ({ files: [] }) })

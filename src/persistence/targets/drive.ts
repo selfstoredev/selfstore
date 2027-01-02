@@ -89,10 +89,16 @@ async function findExistingFile(token: string, fileNames: string[]): Promise<str
 		// alter the filter (encodeURIComponent handles transport, not query syntax).
 		const safe = name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 		const q = encodeURIComponent(`name='${safe}' and trashed=false and 'me' in owners`);
-		const r = await fetch(`${DRIVE_FILES}?q=${q}&fields=files(id)&pageSize=1`, {
-			headers: { Authorization: `Bearer ${token}` },
-			signal: AbortSignal.timeout(META_DEADLINE_MS)
-		});
+		// The most recently written namesake, not an arbitrary one: two creates
+		// racing leave two files, and a reconnect must resume the one that moved
+		// (audit Codex of 2027-01-01).
+		const r = await fetch(
+			`${DRIVE_FILES}?q=${q}&fields=files(id)&orderBy=modifiedTime%20desc&pageSize=1`,
+			{
+				headers: { Authorization: `Bearer ${token}` },
+				signal: AbortSignal.timeout(META_DEADLINE_MS)
+			}
+		);
 		// Only a search that ANSWERED may conclude a file is absent: read as
 		// absent, a failed one made the caller create an empty namesake.
 		if (r.status === 401) throw new AuthExpiredError('Drive rejected the token (401).');

@@ -280,6 +280,54 @@ describe('store.attachTarget backup switches (isolated backups)', () => {
 	});
 });
 
+describe('store.attachTarget: a switch to a blank home', () => {
+	/* Audit Codex of 2027-01-01: a `wipe` switch replaced local data without
+	 * pushing the pending edit to the home being left, so the edit was lost. */
+	it('flushes a pending local edit to the departing backup before wiping', async () => {
+		const { store, app } = makeStore({ accounts: [{ id: 'p1', name: 'Mine' }] });
+		const personal = fakeTarget('drive');
+		await store.attachTarget(personal.target, { strategy: 'replace-remote' });
+		app.collections.accounts = [
+			{ id: 'p1', name: 'Mine' },
+			{ id: 'p2', name: 'Unsynced edit' }
+		];
+
+		const fresh = fakeTarget('drive');
+		await store.attachTarget(fresh.target, {
+			strategy: 'replace-remote',
+			keepSession: true,
+			wipe: true
+		});
+
+		const after = await importSnapshot(personal.remote!);
+		expect((after.collections.accounts ?? []).map((a) => (a as { id: string }).id)).toEqual([
+			'p1',
+			'p2'
+		]);
+		expect(app.collections).toEqual({});
+	});
+
+	it('refuses the wipe when the pending edit cannot reach the departing backup', async () => {
+		const { store, app } = makeStore({ accounts: [{ id: 'p1', name: 'Mine' }] });
+		const personal = fakeTarget('drive');
+		await store.attachTarget(personal.target, { strategy: 'replace-remote' });
+		app.collections.accounts = [{ id: 'p1', name: 'Mine' }, { id: 'p2' }];
+		personal.target.save = async () => {
+			throw new Error('offline');
+		};
+
+		const fresh = fakeTarget('drive');
+		await expect(
+			store.attachTarget(fresh.target, {
+				strategy: 'replace-remote',
+				keepSession: true,
+				wipe: true
+			})
+		).rejects.toMatchObject({ code: 'TARGET_WRITE_FAILED' });
+		expect((app.collections.accounts ?? []).length).toBe(2);
+	});
+});
+
 describe('store.attachTarget: a switch that cannot read its new home', () => {
 	/* Audit 2026-11-03: the switch let go of the old home, then read the new
 	 * one. A failed read left the store on the new home with the old data, and

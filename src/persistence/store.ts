@@ -2749,7 +2749,11 @@ export function createLocalStore(opts: LocalStoreOptions): LocalStore {
 				// NOT keep an edit across this switch - loading the new home replaces it -
 				// so a flush that fails with an unsaved edit refuses the switch before
 				// anything has changed.
-				if (strategy === 'replace-local' && durable && !locked() && !needsAttention) {
+				// A `wipe` replaces local too: the new home starts blank, so an edit
+				// the departing file has not received would go with the journal
+				// (audit Codex of 2027-01-01).
+				const replacesLocal = strategy === 'replace-local' || attachOpts?.wipe === true;
+				if (replacesLocal && durable && !locked() && !needsAttention) {
 					await flushBeforeLeaving();
 				}
 				// A switch that LOADS the new home reads it next, while the old home is
